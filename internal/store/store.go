@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS project_envs (
   name TEXT NOT NULL DEFAULT '',
   ssh_cred_id TEXT NOT NULL DEFAULT '',
   git_cred_id TEXT NOT NULL DEFAULT '',
+  git_url TEXT NOT NULL DEFAULT '',
   git_ref TEXT NOT NULL DEFAULT '',
   sync_mode TEXT NOT NULL DEFAULT '',
   remote_path TEXT NOT NULL DEFAULT '',
@@ -163,6 +164,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_pe_created ON deploy_jobs(project_env_id, cr
 	// Existing DBs created before git/sync columns.
 	for _, col := range []struct{ name, decl string }{
 		{"git_cred_id", "TEXT NOT NULL DEFAULT ''"},
+		{"git_url", "TEXT NOT NULL DEFAULT ''"},
 		{"git_ref", "TEXT NOT NULL DEFAULT ''"},
 		{"sync_mode", "TEXT NOT NULL DEFAULT ''"},
 		{"remote_path", "TEXT NOT NULL DEFAULT ''"},

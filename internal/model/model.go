@@ -109,7 +109,8 @@ type ProjectEnv struct {
 	EnvID        string     `json:"envId"`
 	Name         string     `json:"name"` // 发布任务名；可与环境一对多
 	SSHCredID    string     `json:"sshCredId,omitempty"`
-	GitCredID    string     `json:"gitCredId,omitempty"`
+	GitCredID    string     `json:"gitCredId,omitempty"` // auth for git (shared host-only OK)
+	GitURL       string     `json:"gitUrl,omitempty"`    // full clone URL; required for upload sync
 	GitRef       string     `json:"gitRef,omitempty"`     // branch/tag; default master when syncing
 	SyncMode     string     `json:"syncMode,omitempty"`   // none | upload
 	RemotePath   string     `json:"remotePath,omitempty"` // remote dir for upload sync
@@ -129,6 +130,7 @@ type ProjectEnvInput struct {
 	Name       string `json:"name"`
 	SSHCredID  string `json:"sshCredId"`
 	GitCredID  string `json:"gitCredId"`
+	GitURL     string `json:"gitUrl"`
 	GitRef     string `json:"gitRef"`
 	SyncMode   string `json:"syncMode"`
 	RemotePath string `json:"remotePath"`

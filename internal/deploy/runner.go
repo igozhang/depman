@@ -48,7 +48,11 @@ func (r *Runner) run(jobID string) {
 		return
 	}
 	if syncMode == model.SyncModeUpload && pe.GitCredID == "" {
-		_ = r.fail(jobID, pe.ID, "", "上传同步未配置 Git 凭据")
+		_ = r.fail(jobID, pe.ID, "", "上传同步未配置 Git 认证凭据")
+		return
+	}
+	if syncMode == model.SyncModeUpload && strings.TrimSpace(pe.GitURL) == "" {
+		_ = r.fail(jobID, pe.ID, "", "上传同步未配置仓库 URL")
 		return
 	}
 	if syncMode == model.SyncModeUpload && strings.TrimSpace(pe.RemotePath) == "" {
@@ -90,7 +94,17 @@ func (r *Runner) run(jobID string) {
 		if ref == "" {
 			ref = "master"
 		}
-		cfg := appconn.GitConfig(gitCred, gitSecret)
+		gitURL := strings.TrimSpace(pe.GitURL)
+		// Build config from auth credential but force task-level repo URL so
+		// http(s) Basic auth is chosen even when the shared cred is host-only.
+		authSrc := gitCred
+		authSrc.Host = gitURL
+		authSrc.Port = 0
+		cfg := appconn.GitConfig(authSrc, gitSecret)
+		if strings.TrimSpace(cfg.Endpoint.BaseURL) == "" {
+			_ = r.fail(jobID, pe.ID, logBuf.String(), "仓库 URL 无效：请填写完整 http(s)://…/repo.git")
+			return
+		}
 		localDir = filepath.Join(r.Cache.Root(), "jobs", jobID)
 		if err := os.MkdirAll(filepath.Dir(localDir), 0o755); err != nil {
 			_ = r.fail(jobID, pe.ID, logBuf.String(), "创建任务目录失败: "+err.Error())

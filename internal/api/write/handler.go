@@ -365,8 +365,9 @@ func (h *Handler) Deploy(c *gin.Context) {
 		respond.BadRequest(c, "未配置发布脚本")
 		return
 	}
-	if syncMode == model.SyncModeUpload && (strings.TrimSpace(pe.GitCredID) == "" || strings.TrimSpace(pe.RemotePath) == "") {
-		respond.BadRequest(c, "上传同步须配置 Git 凭据与远端路径")
+	if syncMode == model.SyncModeUpload &&
+		(strings.TrimSpace(pe.GitCredID) == "" || strings.TrimSpace(pe.GitURL) == "" || strings.TrimSpace(pe.RemotePath) == "") {
+		respond.BadRequest(c, "上传同步须配置仓库 URL、Git 认证凭据与远端路径")
 		return
 	}
 	if h.Runner == nil {

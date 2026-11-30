@@ -53,20 +53,22 @@ func UploadDir(t Target, localDir, remoteDir string, timeout time.Duration, opts
 	}
 	defer sc.Close()
 
-	done := make(chan error, 1)
-	var files int
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 1)
 	go func() {
 		n, err := uploadTree(sc, localDir, remoteDir, opts)
-		files = n
-		done <- err
+		done <- result{n: n, err: err}
 	}()
 	select {
-	case err := <-done:
-		return files, err
+	case r := <-done:
+		return r.n, r.err
 	case <-time.After(timeout):
 		_ = sc.Close()
 		_ = cli.Close()
-		return files, fmt.Errorf("upload timeout after %s", timeout)
+		return 0, fmt.Errorf("upload timeout after %s", timeout)
 	}
 }
 
@@ -131,16 +133,18 @@ func mkdirAll(sc *sftp.Client, dir string) error {
 		} else {
 			cur = path.Join(cur, part)
 		}
+		if st, err := sc.Stat(cur); err == nil {
+			if st.IsDir() {
+				continue
+			}
+			return fmt.Errorf("remote path exists and is not a directory: %s", cur)
+		}
 		if err := sc.Mkdir(cur); err != nil {
-			// Ignore "already exists"; other errors surface on later use.
+			// Concurrent create or server-specific "exists" errors: re-stat.
 			if st, stErr := sc.Stat(cur); stErr == nil && st.IsDir() {
 				continue
 			}
-			// Some servers return failure even when dir exists — re-stat.
-			if st, stErr := sc.Stat(cur); stErr == nil && st.IsDir() {
-				continue
-			}
-			_ = err
+			return fmt.Errorf("mkdir %s: %w", cur, err)
 		}
 	}
 	return nil

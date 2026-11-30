@@ -39,7 +39,7 @@ func TestUpsertProjectEnvSyncUpload(t *testing.T) {
 	_, err = st.UpsertProjectEnv(model.ProjectEnvInput{
 		ProjectID: p.ID, EnvID: env.ID, Name: "sync-pys",
 		SSHCredID: ssh.ID, SyncMode: model.SyncModeUpload,
-		GitCredID: git.ID, RemotePath: "/tmp/pys",
+		GitCredID: git.ID, GitURL: "http://gitlab.example/group/app.git", RemotePath: "/tmp/pys",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +49,7 @@ func TestUpsertProjectEnvSyncUpload(t *testing.T) {
 		t.Fatalf("list=%v err=%v", list, err)
 	}
 	pe := list[0]
-	if pe.SyncMode != model.SyncModeUpload || pe.GitRef != "master" || pe.RemotePath != "/tmp/pys" {
+	if pe.SyncMode != model.SyncModeUpload || pe.GitRef != "master" || pe.RemotePath != "/tmp/pys" || pe.GitURL == "" {
 		t.Fatalf("pe=%+v", pe)
 	}
 	if pe.Script != "" {
@@ -62,5 +62,35 @@ func TestUpsertProjectEnvSyncUpload(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected script required")
+	}
+
+	_, err = st.UpsertProjectEnv(model.ProjectEnvInput{
+		ProjectID: p.ID, EnvID: env.ID, Name: "bad-url",
+		SSHCredID: ssh.ID, SyncMode: model.SyncModeUpload,
+		GitCredID: git.ID, GitURL: "http://gitlab.example.com", RemotePath: "/tmp/pys",
+	})
+	if err == nil {
+		t.Fatal("expected reject host-only git URL")
+	}
+
+	_, err = st.UpsertProjectEnv(model.ProjectEnvInput{
+		ProjectID: p.ID, EnvID: env.ID, Name: "rel-path",
+		SSHCredID: ssh.ID, SyncMode: model.SyncModeUpload,
+		GitCredID: git.ID, GitURL: "http://gitlab.example/group/app.git", RemotePath: "tmp/pys",
+	})
+	if err == nil {
+		t.Fatal("expected reject relative remote path")
+	}
+}
+
+func TestValidateGitRemoteURL(t *testing.T) {
+	if err := validateGitRemoteURL("http://gitlab.example/group/repo.git"); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateGitRemoteURL("http://gitlab.example.com"); err == nil {
+		t.Fatal("expected host-only reject")
+	}
+	if err := validateGitRemoteURL("git@gitlab.example:group/repo.git"); err != nil {
+		t.Fatal(err)
 	}
 }

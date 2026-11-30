@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"net/url"
 	"strings"
 	"time"
 
@@ -10,7 +11,7 @@ import (
 	"depman/internal/model"
 )
 
-const projectEnvSelect = `SELECT id, project_id, env_id, name, ssh_cred_id, git_cred_id, git_ref, sync_mode, remote_path, script, work_dir, last_status, last_deploy_at, deploy_count, created_at, updated_at FROM project_envs`
+const projectEnvSelect = `SELECT id, project_id, env_id, name, ssh_cred_id, git_cred_id, git_url, git_ref, sync_mode, remote_path, script, work_dir, last_status, last_deploy_at, deploy_count, created_at, updated_at FROM project_envs`
 
 func (s *Store) ListProjectEnvs(projectID string) ([]model.ProjectEnv, error) {
 	q := projectEnvSelect
@@ -51,7 +52,7 @@ func scanProjectEnv(row scanner) (model.ProjectEnv, error) {
 	var cAt, uAt int64
 	err := row.Scan(
 		&pe.ID, &pe.ProjectID, &pe.EnvID, &pe.Name,
-		&pe.SSHCredID, &pe.GitCredID, &pe.GitRef, &pe.SyncMode, &pe.RemotePath,
+		&pe.SSHCredID, &pe.GitCredID, &pe.GitURL, &pe.GitRef, &pe.SyncMode, &pe.RemotePath,
 		&pe.Script, &pe.WorkDir, &pe.LastStatus, &lastDeploy, &pe.DeployCount, &cAt, &uAt,
 	)
 	if err != nil {
@@ -89,6 +90,7 @@ func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, er
 		return model.ProjectEnv{}, fmtError("同步模式须为 none 或 upload")
 	}
 	gitCredID := strings.TrimSpace(in.GitCredID)
+	gitURL := strings.TrimSpace(in.GitURL)
 	gitRef := strings.TrimSpace(in.GitRef)
 	remotePath := strings.TrimSpace(in.RemotePath)
 	script := strings.TrimSpace(in.Script)
@@ -116,16 +118,23 @@ func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, er
 
 	if syncMode == model.SyncModeUpload {
 		if gitCredID == "" {
-			return model.ProjectEnv{}, fmtError("上传同步须选择 Git 凭据")
+			return model.ProjectEnv{}, fmtError("上传同步须选择 Git 认证凭据")
+		}
+		if err := validateGitRemoteURL(gitURL); err != nil {
+			return model.ProjectEnv{}, err
 		}
 		if remotePath == "" {
 			return model.ProjectEnv{}, fmtError("上传同步须填写远端路径")
+		}
+		if !strings.HasPrefix(remotePath, "/") {
+			return model.ProjectEnv{}, fmtError("远端路径须为绝对路径（以 / 开头）")
 		}
 		if gitRef == "" {
 			gitRef = "master"
 		}
 	} else {
 		gitCredID = ""
+		gitURL = ""
 		gitRef = ""
 		remotePath = ""
 		if script == "" {
@@ -160,8 +169,8 @@ func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, er
 		if cur.ProjectID != in.ProjectID {
 			return cur, fmtError("不能更换所属项目")
 		}
-		_, err = s.db.Exec(`UPDATE project_envs SET env_id=?, name=?, ssh_cred_id=?, git_cred_id=?, git_ref=?, sync_mode=?, remote_path=?, script=?, work_dir=?, updated_at=? WHERE id=?`,
-			in.EnvID, name, sshCredID, gitCredID, gitRef, syncMode, remotePath, script, workDir, now, id)
+		_, err = s.db.Exec(`UPDATE project_envs SET env_id=?, name=?, ssh_cred_id=?, git_cred_id=?, git_url=?, git_ref=?, sync_mode=?, remote_path=?, script=?, work_dir=?, updated_at=? WHERE id=?`,
+			in.EnvID, name, sshCredID, gitCredID, gitURL, gitRef, syncMode, remotePath, script, workDir, now, id)
 		if err != nil {
 			return cur, err
 		}
@@ -174,6 +183,7 @@ func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, er
 		Name:       name,
 		SSHCredID:  sshCredID,
 		GitCredID:  gitCredID,
+		GitURL:     gitURL,
 		GitRef:     gitRef,
 		SyncMode:   syncMode,
 		RemotePath: remotePath,
@@ -182,9 +192,9 @@ func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, er
 		CreatedAt:  time.Unix(now, 0),
 		UpdatedAt:  time.Unix(now, 0),
 	}
-	_, err := s.db.Exec(`INSERT INTO project_envs(id,project_id,env_id,name,ssh_cred_id,git_cred_id,git_ref,sync_mode,remote_path,script,work_dir,last_status,deploy_count,created_at,updated_at)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		pe.ID, pe.ProjectID, pe.EnvID, pe.Name, pe.SSHCredID, pe.GitCredID, pe.GitRef, pe.SyncMode, pe.RemotePath, pe.Script, pe.WorkDir, "", 0, now, now)
+	_, err := s.db.Exec(`INSERT INTO project_envs(id,project_id,env_id,name,ssh_cred_id,git_cred_id,git_url,git_ref,sync_mode,remote_path,script,work_dir,last_status,deploy_count,created_at,updated_at)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		pe.ID, pe.ProjectID, pe.EnvID, pe.Name, pe.SSHCredID, pe.GitCredID, pe.GitURL, pe.GitRef, pe.SyncMode, pe.RemotePath, pe.Script, pe.WorkDir, "", 0, now, now)
 	return pe, err
 }
 
@@ -211,4 +221,31 @@ func (s *Store) MarkProjectEnvDeploy(id, status string, at time.Time) error {
 func (s *Store) BumpDeployCount(id string) error {
 	_, err := s.db.Exec(`UPDATE project_envs SET deploy_count=deploy_count+1, updated_at=? WHERE id=?`, nowUnix(), id)
 	return err
+}
+
+func validateGitRemoteURL(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fmtError("上传同步须填写完整仓库 URL")
+	}
+	if strings.HasPrefix(raw, "git@") {
+		// git@host:group/repo.git
+		parts := strings.SplitN(raw, ":", 2)
+		if len(parts) != 2 || strings.Trim(parts[1], "/") == "" {
+			return fmtError("仓库 URL 须含路径，如 git@host:group/repo.git")
+		}
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return fmtError("仓库 URL 无效，请使用 http(s)://host/group/repo.git")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" && scheme != "ssh" {
+		return fmtError("仓库 URL 仅支持 http / https / ssh")
+	}
+	if strings.Trim(u.Path, "/") == "" {
+		return fmtError("仓库 URL 须含仓库路径，不能只填主机")
+	}
+	return nil
 }

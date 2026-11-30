@@ -35,6 +35,7 @@ function emptyBindForm() {
     envId: '',
     sshCredId: '',
     gitCredId: '',
+    gitUrl: '',
     gitRef: 'master',
     syncMode: 'none',
     remotePath: '',
@@ -51,7 +52,7 @@ const bindSshCreds = computed(() => {
   return list.filter((c) => !c.envId || c.envId === envId)
 })
 
-/** 公共 Git + 所选环境 Git（完整仓库 URL 凭据） */
+/** 公共 / 环境 Git 认证凭据（仓库地址在任务的 gitUrl 填写） */
 const bindGitCreds = computed(() => {
   const envId = bindForm.value.envId
   const list = gitCreds.value
@@ -123,6 +124,7 @@ function openBind(pe) {
       envId: pe.envId,
       sshCredId: pe.sshCredId || '',
       gitCredId: pe.gitCredId || '',
+      gitUrl: pe.gitUrl || '',
       gitRef: pe.gitRef || 'master',
       syncMode: pe.syncMode || 'none',
       remotePath: pe.remotePath || '',
@@ -152,7 +154,8 @@ function onBindEnvChange() {
 function taskSummary(pe) {
   const lines = []
   if (pe.syncMode === 'upload') {
-    lines.push(`git → ${pe.remotePath || '（未填远端）'} @ ${pe.gitRef || 'master'}`)
+    lines.push(`${pe.gitUrl || '（未填仓库）'} @ ${pe.gitRef || 'master'}`)
+    lines.push(`→ ${pe.remotePath || '（未填远端）'}`)
   }
   if (pe.workDir) lines.push(`dir: ${pe.workDir}`)
   if (pe.script) lines.push(pe.script)
@@ -176,12 +179,26 @@ async function saveBind() {
     return
   }
   if (upload) {
-    if (!bindForm.value.gitCredId) {
-      err.value = '请选择 Git 凭据'
+    const gitUrl = String(bindForm.value.gitUrl || '').trim()
+    if (!gitUrl) {
+      err.value = '请填写完整仓库 URL'
       return
     }
-    if (!String(bindForm.value.remotePath || '').trim()) {
+    if (!/^(https?:\/\/.+\/.+|git@[^:]+:.+|ssh:\/\/.+\/.+)/i.test(gitUrl)) {
+      err.value = '仓库 URL 须含路径，如 http://host/group/repo.git'
+      return
+    }
+    if (!bindForm.value.gitCredId) {
+      err.value = '请选择 Git 认证凭据'
+      return
+    }
+    const remotePath = String(bindForm.value.remotePath || '').trim()
+    if (!remotePath) {
       err.value = '请填写远端同步路径'
+      return
+    }
+    if (!remotePath.startsWith('/')) {
+      err.value = '远端路径须为绝对路径（以 / 开头）'
       return
     }
   } else if (!String(bindForm.value.script || '').trim()) {
@@ -196,6 +213,7 @@ async function saveBind() {
       envId: bindForm.value.envId,
       sshCredId: bindForm.value.sshCredId,
       gitCredId: upload ? bindForm.value.gitCredId : '',
+      gitUrl: upload ? bindForm.value.gitUrl : '',
       gitRef: upload ? bindForm.value.gitRef || 'master' : '',
       syncMode: upload ? 'upload' : 'none',
       remotePath: upload ? bindForm.value.remotePath : '',
@@ -455,15 +473,22 @@ onUnmounted(() => window.clearInterval(pollTimer))
         </div>
         <template v-if="syncUpload">
           <div class="form-row">
-            <label>Git 凭据</label>
+            <label>仓库 URL</label>
+            <input
+              v-model="bindForm.gitUrl"
+              placeholder="http://gitlab.example.com/group/repo.git"
+            />
+          </div>
+          <div class="form-row">
+            <label>Git 认证</label>
             <select v-model="bindForm.gitCredId">
-              <option value="">选择仓库凭据</option>
+              <option value="">选择认证凭据</option>
               <option v-for="c in bindGitCreds" :key="c.id" :value="c.id">
                 {{ c.envId ? '[环境] ' : '[公共] ' }}{{ c.name }} · {{ c.host }}
               </option>
             </select>
             <p class="muted" style="margin:0.35rem 0 0;font-size:0.85rem">
-              请用环境 Git 凭据填完整仓库 URL，并引用公共 Git 账号；公共凭据仅主机时无法 clone。
+              认证可选公共 Git 账号；仓库地址在上方单独填写。
             </p>
           </div>
           <div class="form-grid">
@@ -479,7 +504,10 @@ onUnmounted(() => window.clearInterval(pollTimer))
         </template>
         <div class="form-row">
           <label>工作目录</label>
-          <input v-model="bindForm.workDir" placeholder="/opt/app（脚本 cd；可空）" />
+          <input
+            v-model="bindForm.workDir"
+            :placeholder="syncUpload ? '脚本执行时 cd 的目录（与远端同步路径无关，可空）' : '/opt/app'"
+          />
         </div>
         <div class="form-row">
           <label>发布脚本{{ syncUpload ? '（可选）' : '' }}</label>
