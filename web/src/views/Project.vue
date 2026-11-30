@@ -420,7 +420,10 @@ function pollJob(jobId) {
 
 onMounted(load)
 watch(id, load)
-onUnmounted(() => window.clearInterval(pollTimer))
+onUnmounted(() => {
+  window.clearInterval(pollTimer)
+  window.clearTimeout(copiedLogTimer)
+})
 </script>
 
 <template>
@@ -428,7 +431,9 @@ onUnmounted(() => window.clearInterval(pollTimer))
     <div class="toolbar">
       <div>
         <h1>{{ project?.name || '项目' }}</h1>
-        <p class="page-desc">{{ project?.description || '发布任务支持：仅 SSH 脚本，或 Git 拉取到 Pod 后再 SFTP 同步到目标机（可选再跑脚本）。' }}</p>
+        <p class="page-desc" :class="{ muted: !project?.description }">
+          {{ project?.description || '（无描述）' }}
+        </p>
       </div>
       <div class="actions">
         <button type="button" class="btn" @click="router.push('/')">返回</button>
@@ -487,13 +492,13 @@ onUnmounted(() => window.clearInterval(pollTimer))
       </div>
       <div class="log-copy-wrap">
         <div class="log-box">{{ jobLog.logTail || jobLog.error || '（等待输出…）' }}</div>
+        <span v-if="copiedLogKey === 'live'" class="log-copy-flash">已复制</span>
         <button
-          v-if="logTextOf(jobLog)"
+          v-else-if="logTextOf(jobLog)"
           type="button"
           class="btn btn-sm log-copy"
           @click="copyLog('live', logTextOf(jobLog))"
         >复制</button>
-        <span v-if="copiedLogKey === 'live'" class="log-copy-flash">已复制</span>
       </div>
     </div>
 
@@ -531,13 +536,13 @@ onUnmounted(() => window.clearInterval(pollTimer))
             </div>
             <div v-if="historyExpanded === j.id" class="log-copy-wrap">
               <div class="log-box">{{ j.logTail || j.error || '（无输出）' }}</div>
+              <span v-if="copiedLogKey === j.id" class="log-copy-flash">已复制</span>
               <button
-                v-if="logTextOf(j)"
+                v-else-if="logTextOf(j)"
                 type="button"
                 class="btn btn-sm log-copy"
                 @click.stop="copyLog(j.id, logTextOf(j))"
               >复制</button>
-              <span v-if="copiedLogKey === j.id" class="log-copy-flash">已复制</span>
             </div>
           </div>
         </div>

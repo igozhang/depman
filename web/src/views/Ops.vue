@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { readApi, writeApi } from '../api'
 import { canWrite, isSuper, remainingSec, fmtBeijing, login, logout, useOpsAuth } from '../stores/opsAuth'
 import { copyText } from '../utils/clipboard'
@@ -119,6 +119,10 @@ watch(isSuper, (v) => {
 
 onMounted(() => {
   if (isSuper.value) loadScoped()
+})
+
+onUnmounted(() => {
+  window.clearTimeout(copiedScopedTimer)
 })
 </script>
 
