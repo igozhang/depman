@@ -17,6 +17,8 @@ const jobLog = ref(null)
 const bindForm = ref(emptyBindForm())
 const showBind = ref(false)
 const editingPeId = ref('')
+const showProjectEdit = ref(false)
+const projectForm = ref({ name: '', description: '' })
 const showHistory = ref(false)
 const historyPe = ref(null)
 const historyItems = ref([])
@@ -131,6 +133,36 @@ const jobLogHeading = computed(() => {
   const title = pe ? taskTitle(pe) : '发布任务'
   return `${title} · ${padDeployCount(pe?.deployCount)}`
 })
+
+function openEditProject() {
+  if (!project.value) return
+  projectForm.value = {
+    name: project.value.name || '',
+    description: project.value.description || ''
+  }
+  showProjectEdit.value = true
+}
+
+async function saveProject() {
+  err.value = ''
+  if (!String(projectForm.value.name || '').trim()) {
+    err.value = '请填写项目名称'
+    return
+  }
+  busy.value = true
+  try {
+    const p = await writeApi.updateProject(id.value, {
+      name: projectForm.value.name,
+      description: projectForm.value.description
+    })
+    project.value = { ...project.value, ...p }
+    showProjectEdit.value = false
+  } catch (e) {
+    err.value = e?.message || '保存项目失败'
+  } finally {
+    busy.value = false
+  }
+}
 
 function openBind(pe) {
   if (pe) {
@@ -360,6 +392,9 @@ onUnmounted(() => window.clearInterval(pollTimer))
       </div>
       <div class="actions">
         <button type="button" class="btn" @click="router.push('/')">返回</button>
+        <button v-if="isSuper" type="button" class="btn" :disabled="busy || !project" @click="openEditProject">
+          编辑项目
+        </button>
         <button v-if="isSuper" type="button" class="btn btn-primary" @click="openBind(null)">添加发布任务</button>
       </div>
     </div>
@@ -447,6 +482,26 @@ onUnmounted(() => window.clearInterval(pollTimer))
             </div>
             <div v-if="historyExpanded === j.id" class="log-box">{{ j.logTail || j.error || '（无输出）' }}</div>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showProjectEdit" class="drawer-mask" @click.self="showProjectEdit = false">
+      <div class="drawer">
+        <div class="drawer-head">
+          <h2 style="margin:0;font-size:1.1rem">编辑项目</h2>
+          <button type="button" class="btn btn-sm" @click="showProjectEdit = false">关闭</button>
+        </div>
+        <div class="form-row">
+          <label>名称</label>
+          <input v-model="projectForm.name" placeholder="项目名" />
+        </div>
+        <div class="form-row">
+          <label>描述</label>
+          <textarea v-model="projectForm.description" rows="3" placeholder="可选" />
+        </div>
+        <div class="actions">
+          <button type="button" class="btn btn-primary" :disabled="busy" @click="saveProject">保存</button>
         </div>
       </div>
     </div>
