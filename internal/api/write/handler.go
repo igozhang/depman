@@ -366,8 +366,8 @@ func (h *Handler) Deploy(c *gin.Context) {
 		return
 	}
 	if syncMode == model.SyncModeUpload &&
-		(strings.TrimSpace(pe.GitCredID) == "" || strings.TrimSpace(pe.GitURL) == "" || strings.TrimSpace(pe.RemotePath) == "") {
-		respond.BadRequest(c, "上传同步须配置仓库 URL、Git 认证凭据与远端路径")
+		(strings.TrimSpace(pe.GitCredID) == "" || strings.TrimSpace(pe.GitURL) == "") {
+		respond.BadRequest(c, "上传同步须配置仓库 URL 与 Git 认证凭据")
 		return
 	}
 	if h.Runner == nil {

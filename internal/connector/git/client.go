@@ -131,49 +131,129 @@ func (c *Client) EnsureWorktree(ctx context.Context, workDir, ref string) error 
 
 	repo, err := gogit.PlainOpen(workDir)
 	if err != nil {
-		if err := prepareCloneDir(workDir); err != nil {
+		repo, err = c.freshClone(ctx, workDir, ref, auth)
+		if err != nil {
 			return err
 		}
-		// Fresh clone into workDir.
-		opts := &gogit.CloneOptions{
-			URL:             c.Cfg.Endpoint.BaseURL,
+	} else {
+		// Existing repo: fetch + checkout.
+		err = repo.FetchContext(ctx, &gogit.FetchOptions{
+			RemoteName:      "origin",
 			Auth:            auth,
-			SingleBranch:    ref != "",
-			ReferenceName:   refName(ref),
-			Depth:           1,
+			Force:           true,
+			Tags:            gogit.AllTags,
 			InsecureSkipTLS: c.Cfg.Endpoint.Insecure,
+		})
+		if err != nil && err != gogit.NoErrAlreadyUpToDate {
+			return fmt.Errorf("%w: fetch: %v", connector.ErrUnavailable, err)
 		}
-		_, err = gogit.PlainCloneContext(ctx, workDir, false, opts)
-		if err != nil {
-			// Retry without depth/single-branch for servers that reject shallow.
-			_ = os.RemoveAll(workDir)
-			if err := prepareCloneDir(workDir); err != nil {
-				return err
-			}
-			opts.Depth = 0
-			opts.SingleBranch = false
-			opts.ReferenceName = ""
-			repo, err = gogit.PlainCloneContext(ctx, workDir, false, opts)
-			if err != nil {
-				return fmt.Errorf("%w: clone: %v", connector.ErrUnavailable, err)
-			}
-			return checkout(repo, ref)
+		if err := checkout(repo, ref); err != nil {
+			return err
 		}
-		return nil
 	}
 
-	// Existing repo: fetch + checkout.
-	err = repo.FetchContext(ctx, &gogit.FetchOptions{
-		RemoteName:      "origin",
-		Auth:            auth,
-		Force:           true,
-		Tags:            gogit.AllTags,
-		InsecureSkipTLS: c.Cfg.Endpoint.Insecure,
-	})
-	if err != nil && err != gogit.NoErrAlreadyUpToDate {
-		return fmt.Errorf("%w: fetch: %v", connector.ErrUnavailable, err)
+	// Some servers/shallow clones report success but leave an empty worktree.
+	if n, _, _ := CountWorktreeFiles(workDir); n == 0 && strings.TrimSpace(ref) != "" {
+		_ = os.RemoveAll(workDir)
+		repo, err = c.freshClone(ctx, workDir, ref, auth)
+		if err != nil {
+			return err
+		}
+		if n, _, _ := CountWorktreeFiles(workDir); n == 0 {
+			return fmt.Errorf("%w: worktree empty after clone (ref %q)", connector.ErrUnavailable, ref)
+		}
 	}
-	return checkout(repo, ref)
+	return nil
+}
+
+func (c *Client) freshClone(ctx context.Context, workDir, ref string, auth transport.AuthMethod) (*gogit.Repository, error) {
+	if err := prepareCloneDir(workDir); err != nil {
+		return nil, err
+	}
+	opts := &gogit.CloneOptions{
+		URL:             c.Cfg.Endpoint.BaseURL,
+		Auth:            auth,
+		SingleBranch:    ref != "",
+		ReferenceName:   refName(ref),
+		Depth:           1,
+		InsecureSkipTLS: c.Cfg.Endpoint.Insecure,
+	}
+	repo, err := gogit.PlainCloneContext(ctx, workDir, false, opts)
+	if err != nil {
+		// Retry without depth/single-branch for servers that reject shallow.
+		_ = os.RemoveAll(workDir)
+		if err := prepareCloneDir(workDir); err != nil {
+			return nil, err
+		}
+		opts.Depth = 0
+		opts.SingleBranch = false
+		opts.ReferenceName = ""
+		repo, err = gogit.PlainCloneContext(ctx, workDir, false, opts)
+		if err != nil {
+			return nil, fmt.Errorf("%w: clone: %v", connector.ErrUnavailable, err)
+		}
+	}
+	if err := checkout(repo, ref); err != nil {
+		// Shallow+branch clone usually already on ref; checkout may fail on some remotes.
+		// Prefer a full clone when worktree is empty.
+		if n, _, _ := CountWorktreeFiles(workDir); n > 0 {
+			return repo, nil
+		}
+		_ = os.RemoveAll(workDir)
+		if err := prepareCloneDir(workDir); err != nil {
+			return nil, err
+		}
+		opts.Depth = 0
+		opts.SingleBranch = false
+		opts.ReferenceName = ""
+		repo, err = gogit.PlainCloneContext(ctx, workDir, false, opts)
+		if err != nil {
+			return nil, fmt.Errorf("%w: clone: %v", connector.ErrUnavailable, err)
+		}
+		if err := checkout(repo, ref); err != nil {
+			if n, _, _ := CountWorktreeFiles(workDir); n > 0 {
+				return repo, nil
+			}
+			return nil, err
+		}
+	}
+	return repo, nil
+}
+
+// CountWorktreeFiles counts regular files under root, skipping .git.
+func CountWorktreeFiles(root string) (int, []string, error) {
+	var n int
+	var samples []string
+	err := filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		for _, part := range parts {
+			if part == ".git" {
+				if info.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+		}
+		if info.IsDir() || !info.Mode().IsRegular() {
+			return nil
+		}
+		n++
+		if len(samples) < 8 {
+			samples = append(samples, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	return n, samples, err
 }
 
 // prepareCloneDir ensures workDir exists and is empty enough for PlainClone.

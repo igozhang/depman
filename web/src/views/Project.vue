@@ -193,12 +193,8 @@ async function saveBind() {
       return
     }
     const remotePath = String(bindForm.value.remotePath || '').trim()
-    if (!remotePath) {
-      err.value = '请填写远端同步路径'
-      return
-    }
-    if (!remotePath.startsWith('/')) {
-      err.value = '远端路径须为绝对路径（以 / 开头）'
+    if (remotePath && !remotePath.startsWith('/')) {
+      err.value = '远端路径须为绝对路径（以 / 开头），或留空使用默认 /tmp/depman-时间'
       return
     }
   } else if (!String(bindForm.value.script || '').trim()) {
@@ -498,7 +494,10 @@ onUnmounted(() => window.clearInterval(pollTimer))
             </div>
             <div class="form-row">
               <label>远端路径</label>
-              <input v-model="bindForm.remotePath" placeholder="/tmp/pys" />
+              <input v-model="bindForm.remotePath" placeholder="留空 → /tmp/depman-YYYYMMDDHHMM" />
+              <p class="muted" style="margin:0.35rem 0 0;font-size:0.85rem">
+                可填绝对路径如 /tmp/pys；留空则每次发布使用 /tmp/depman-时间戳。
+              </p>
             </div>
           </div>
         </template>

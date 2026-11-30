@@ -81,6 +81,18 @@ func TestUpsertProjectEnvSyncUpload(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected reject relative remote path")
 	}
+
+	pe2, err := st.UpsertProjectEnv(model.ProjectEnvInput{
+		ProjectID: p.ID, EnvID: env.ID, Name: "default-remote",
+		SSHCredID: ssh.ID, SyncMode: model.SyncModeUpload,
+		GitCredID: git.ID, GitURL: "http://gitlab.example/group/app.git", RemotePath: "",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pe2.RemotePath != "" {
+		t.Fatalf("expected empty remotePath for default, got %q", pe2.RemotePath)
+	}
 }
 
 func TestValidateGitRemoteURL(t *testing.T) {

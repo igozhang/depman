@@ -55,10 +55,6 @@ func (r *Runner) run(jobID string) {
 		_ = r.fail(jobID, pe.ID, "", "上传同步未配置仓库 URL")
 		return
 	}
-	if syncMode == model.SyncModeUpload && strings.TrimSpace(pe.RemotePath) == "" {
-		_ = r.fail(jobID, pe.ID, "", "上传同步未配置远端路径")
-		return
-	}
 	if syncMode == model.SyncModeNone && strings.TrimSpace(pe.Script) == "" {
 		_ = r.fail(jobID, pe.ID, "", "未配置发布脚本")
 		return
@@ -115,7 +111,19 @@ func (r *Runner) run(jobID string) {
 			_ = r.fail(jobID, pe.ID, logBuf.String(), "Git 拉取失败: "+err.Error())
 			return
 		}
-		appendLog("[depman] git ok")
+		fileN, samples, err := git.CountWorktreeFiles(localDir)
+		if err != nil {
+			_ = r.fail(jobID, pe.ID, logBuf.String(), "检查工作区失败: "+err.Error())
+			return
+		}
+		if fileN == 0 {
+			_ = r.fail(jobID, pe.ID, logBuf.String(), "Git 工作区无文件（请确认分支名与仓库内容）")
+			return
+		}
+		appendLog(fmt.Sprintf("[depman] git ok (%d files)", fileN))
+		if len(samples) > 0 {
+			appendLog("[depman] sample: " + strings.Join(samples, ", "))
+		}
 	}
 
 	var sshCli *connssh.Client
@@ -138,13 +146,22 @@ func (r *Runner) run(jobID string) {
 	}
 
 	if syncMode == model.SyncModeUpload {
-		appendLog(fmt.Sprintf("[depman] sftp upload → %s", pe.RemotePath))
-		n, err := sshCli.UploadDir(ctx, localDir, pe.RemotePath, 15*time.Minute)
+		remotePath := strings.TrimSpace(pe.RemotePath)
+		if remotePath == "" {
+			remotePath = defaultRemotePath(time.Now())
+			appendLog("[depman] remotePath empty → " + remotePath)
+		}
+		appendLog(fmt.Sprintf("[depman] sftp upload → %s", remotePath))
+		n, err := sshCli.UploadDir(ctx, localDir, remotePath, 15*time.Minute)
 		if err != nil {
 			_ = r.fail(jobID, pe.ID, logBuf.String(), "上传失败: "+err.Error())
 			return
 		}
-		appendLog(fmt.Sprintf("[depman] upload ok (%d files)", n))
+		if n == 0 {
+			_ = r.fail(jobID, pe.ID, logBuf.String(), "上传结果为 0 个文件")
+			return
+		}
+		appendLog(fmt.Sprintf("[depman] upload ok (%d files) → %s", n, remotePath))
 	}
 
 	status := "ok"
@@ -227,4 +244,9 @@ func (r *Runner) Enqueue(pe model.ProjectEnv, createdBy string) (model.DeployJob
 	_ = r.Store.BumpDeployCount(pe.ID)
 	r.Start(job.ID)
 	return job, nil
+}
+
+// defaultRemotePath is used when sync upload leaves RemotePath empty.
+func defaultRemotePath(now time.Time) string {
+	return "/tmp/depman-" + now.Format("200601021504")
 }

@@ -123,11 +123,9 @@ func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, er
 		if err := validateGitRemoteURL(gitURL); err != nil {
 			return model.ProjectEnv{}, err
 		}
-		if remotePath == "" {
-			return model.ProjectEnv{}, fmtError("上传同步须填写远端路径")
-		}
-		if !strings.HasPrefix(remotePath, "/") {
-			return model.ProjectEnv{}, fmtError("远端路径须为绝对路径（以 / 开头）")
+		// remotePath may be empty → runner expands to /tmp/depman-YYYYMMDDHHMM
+		if remotePath != "" && !strings.HasPrefix(remotePath, "/") {
+			return model.ProjectEnv{}, fmtError("远端路径须为绝对路径（以 / 开头），或留空使用默认")
 		}
 		if gitRef == "" {
 			gitRef = "master"
