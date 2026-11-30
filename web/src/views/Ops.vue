@@ -13,6 +13,9 @@ const projects = ref([])
 const envs = ref([])
 const issue = ref({ label: '', ttlHours: 24, projectIds: [], envIds: [] })
 const issuedPlain = ref('')
+/** @type {import('vue').Ref<string>} */
+const copiedScopedId = ref('')
+let copiedScopedTimer = 0
 
 const expiryText = computed(() => {
   if (!canWrite.value || !state.expiresAt) return ''
@@ -89,6 +92,11 @@ async function copyScoped(id) {
     const plain = String(data?.plainKey || '').trim()
     if (!plain) return
     await copyText(plain)
+    copiedScopedId.value = id
+    window.clearTimeout(copiedScopedTimer)
+    copiedScopedTimer = window.setTimeout(() => {
+      if (copiedScopedId.value === id) copiedScopedId.value = ''
+    }, 5000)
   } catch {
     /* silent */
   }
@@ -207,6 +215,7 @@ onMounted(() => {
               <td>{{ new Date(k.expiresAt).toLocaleString('zh-CN', { hour12: false }) }}</td>
               <td class="actions">
                 <button type="button" class="btn btn-sm" @click="copyScoped(k.id)">复制</button>
+                <span v-if="copiedScopedId === k.id" class="copy-flash">已复制</span>
                 <button type="button" class="btn btn-sm btn-danger" @click="removeScoped(k.id)">撤销</button>
               </td>
             </tr>

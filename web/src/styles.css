@@ -722,3 +722,40 @@ td.actions { margin-top: 0; white-space: nowrap; }
   padding: 10px 12px;
   box-sizing: border-box;
 }
+.log-copy-wrap {
+  position: relative;
+}
+.log-copy-wrap .log-box {
+  /* 右侧给复制按钮留空，避开滚动条槽 */
+  padding-right: calc(12px + var(--field-copy-scrollbar) + 3.5rem);
+}
+.log-copy-wrap .log-copy {
+  position: absolute;
+  top: 8px;
+  right: calc(8px + var(--field-copy-scrollbar));
+  display: none;
+  margin: 0;
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--text);
+  z-index: 1;
+}
+.log-copy-wrap:hover .log-copy,
+.log-copy-wrap:focus-within .log-copy {
+  display: inline-flex;
+  align-items: center;
+}
+.log-copy-flash {
+  position: absolute;
+  top: 10px;
+  right: calc(8px + var(--field-copy-scrollbar) + 3.6rem);
+  font-size: 12px;
+  color: #9fdfb0;
+  pointer-events: none;
+  z-index: 1;
+}
+.copy-flash {
+  font-size: 12px;
+  color: var(--ok);
+  white-space: nowrap;
+}

@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { readApi, writeApi } from '../api'
 import { canWrite, isSuper } from '../stores/opsAuth'
+import { copyText } from '../utils/clipboard'
 
 const route = useRoute()
 const router = useRouter()
@@ -28,6 +29,9 @@ const historyBusy = ref(false)
 const historyExpanded = ref('')
 const historyWidth = ref(560)
 const historyDragging = ref(false)
+/** @type {import('vue').Ref<string>} */
+const copiedLogKey = ref('')
+let copiedLogTimer = 0
 
 const id = computed(() => String(route.params.id || ''))
 
@@ -355,6 +359,25 @@ function toggleHistoryItem(id) {
   historyExpanded.value = historyExpanded.value === id ? '' : id
 }
 
+function logTextOf(j) {
+  return String(j?.logTail || j?.error || '').trim()
+}
+
+async function copyLog(key, text) {
+  const t = String(text || '').trim()
+  if (!t) return
+  try {
+    await copyText(t)
+    copiedLogKey.value = key
+    window.clearTimeout(copiedLogTimer)
+    copiedLogTimer = window.setTimeout(() => {
+      if (copiedLogKey.value === key) copiedLogKey.value = ''
+    }, 5000)
+  } catch {
+    /* silent */
+  }
+}
+
 function onHistoryResizeStart(e) {
   e.preventDefault()
   historyDragging.value = true
@@ -462,7 +485,16 @@ onUnmounted(() => window.clearInterval(pollTimer))
         <span class="status-pill" :class="statusClass(jobLog.status)">{{ statusLabel(jobLog.status) }}</span>
         <span class="muted">{{ jobLog.id }}</span>
       </div>
-      <div class="log-box">{{ jobLog.logTail || jobLog.error || '（等待输出…）' }}</div>
+      <div class="log-copy-wrap">
+        <div class="log-box">{{ jobLog.logTail || jobLog.error || '（等待输出…）' }}</div>
+        <button
+          v-if="logTextOf(jobLog)"
+          type="button"
+          class="btn btn-sm log-copy"
+          @click="copyLog('live', logTextOf(jobLog))"
+        >复制</button>
+        <span v-if="copiedLogKey === 'live'" class="log-copy-flash">已复制</span>
+      </div>
     </div>
 
     <div v-if="showHistory" class="drawer-mask" @click.self="showHistory = false">
@@ -497,7 +529,16 @@ onUnmounted(() => window.clearInterval(pollTimer))
               <span class="muted">{{ j.finishedAt || j.createdAt ? new Date(j.finishedAt || j.createdAt).toLocaleString('zh-CN', { hour12: false }) : '' }}</span>
               <span class="muted" style="margin-left:auto;font-size:12px">{{ historyExpanded === j.id ? '收起' : '展开' }}</span>
             </div>
-            <div v-if="historyExpanded === j.id" class="log-box">{{ j.logTail || j.error || '（无输出）' }}</div>
+            <div v-if="historyExpanded === j.id" class="log-copy-wrap">
+              <div class="log-box">{{ j.logTail || j.error || '（无输出）' }}</div>
+              <button
+                v-if="logTextOf(j)"
+                type="button"
+                class="btn btn-sm log-copy"
+                @click.stop="copyLog(j.id, logTextOf(j))"
+              >复制</button>
+              <span v-if="copiedLogKey === j.id" class="log-copy-flash">已复制</span>
+            </div>
           </div>
         </div>
       </div>
