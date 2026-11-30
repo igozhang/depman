@@ -81,6 +81,8 @@ func (s *Store) UpdateProject(id string, in model.ProjectInput) (model.Project, 
 }
 
 func (s *Store) DeleteProject(id string) error {
+	// deploy_jobs 无 FK；先清作业，再删项目（project_envs 有 ON DELETE CASCADE）
+	_, _ = s.db.Exec(`DELETE FROM deploy_jobs WHERE project_id=?`, id)
 	res, err := s.db.Exec(`DELETE FROM projects WHERE id=?`, id)
 	if err != nil {
 		return err

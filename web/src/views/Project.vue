@@ -164,6 +164,23 @@ async function saveProject() {
   }
 }
 
+async function removeProject() {
+  if (!isSuper.value || !project.value) return
+  const name = project.value.name || '该项目'
+  if (!confirm(`删除项目「${name}」及其全部发布任务与历史？此操作不可恢复。`)) return
+  busy.value = true
+  err.value = ''
+  try {
+    await writeApi.deleteProject(id.value)
+    showProjectEdit.value = false
+    router.push('/')
+  } catch (e) {
+    err.value = e?.message || '删除项目失败'
+  } finally {
+    busy.value = false
+  }
+}
+
 function openBind(pe) {
   if (pe) {
     editingPeId.value = pe.id
@@ -500,7 +517,8 @@ onUnmounted(() => window.clearInterval(pollTimer))
           <label>描述</label>
           <textarea v-model="projectForm.description" rows="3" placeholder="可选" />
         </div>
-        <div class="actions">
+        <div class="actions" style="justify-content:space-between;width:100%">
+          <button type="button" class="btn btn-danger" :disabled="busy" @click="removeProject">删除项目</button>
           <button type="button" class="btn btn-primary" :disabled="busy" @click="saveProject">保存</button>
         </div>
       </div>
