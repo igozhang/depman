@@ -87,6 +87,23 @@ func (c *Client) Run(ctx context.Context, workDir, script string, timeout time.D
 	return sshx.RunScript(c.Cfg.target(), workDir, script, timeout)
 }
 
+// UploadDir pushes a local directory to remotePath over SFTP (skips .git by default).
+func (c *Client) UploadDir(ctx context.Context, localDir, remotePath string, timeout time.Duration) (int, error) {
+	if err := c.Cfg.validate(); err != nil {
+		return 0, err
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if timeout <= 0 {
+		timeout = c.Cfg.Timeout
+	}
+	if timeout <= 0 {
+		timeout = 15 * time.Minute
+	}
+	return sshx.UploadDir(c.Cfg.target(), localDir, remotePath, timeout, sshx.UploadDirOptions{SkipGit: true})
+}
+
 // ConfigFromSecret fills Password or PrivateKey from a raw secret string.
 // Empty secret leaves both unset so validate() fails with a clear error.
 func ConfigFromSecret(host string, port int, username, secret string) Config {

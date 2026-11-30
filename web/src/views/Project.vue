@@ -10,10 +10,11 @@ const project = ref(null)
 const bindings = ref([])
 const envs = ref([])
 const sshCreds = ref([])
+const gitCreds = ref([])
 const err = ref('')
 const busy = ref(false)
 const jobLog = ref(null)
-const bindForm = ref({ name: '', envId: '', sshCredId: '', script: '', workDir: '' })
+const bindForm = ref(emptyBindForm())
 const showBind = ref(false)
 const editingPeId = ref('')
 const showHistory = ref(false)
@@ -28,6 +29,20 @@ const historyDragging = ref(false)
 
 const id = computed(() => String(route.params.id || ''))
 
+function emptyBindForm() {
+  return {
+    name: '',
+    envId: '',
+    sshCredId: '',
+    gitCredId: '',
+    gitRef: 'master',
+    syncMode: 'none',
+    remotePath: '',
+    script: '',
+    workDir: ''
+  }
+}
+
 /** 绑定抽屉：公共 SSH + 所选环境 SSH */
 const bindSshCreds = computed(() => {
   const envId = bindForm.value.envId
@@ -35,6 +50,16 @@ const bindSshCreds = computed(() => {
   if (!envId) return list
   return list.filter((c) => !c.envId || c.envId === envId)
 })
+
+/** 公共 Git + 所选环境 Git（完整仓库 URL 凭据） */
+const bindGitCreds = computed(() => {
+  const envId = bindForm.value.envId
+  const list = gitCreds.value
+  if (!envId) return list
+  return list.filter((c) => !c.envId || c.envId === envId)
+})
+
+const syncUpload = computed(() => bindForm.value.syncMode === 'upload')
 
 function historyBtnClass(status) {
   if (status === 'ok') return 'btn-history-ok'
@@ -74,7 +99,9 @@ async function load() {
     const e = await readApi.environments()
     envs.value = Array.isArray(e?.items) ? e.items : []
     const c = await readApi.credentials()
-    sshCreds.value = (Array.isArray(c?.items) ? c.items : []).filter((x) => x.type === 'ssh')
+    const items = Array.isArray(c?.items) ? c.items : []
+    sshCreds.value = items.filter((x) => x.type === 'ssh')
+    gitCreds.value = items.filter((x) => x.type === 'git')
   } catch (e) {
     err.value = e?.message || '加载失败'
   }
@@ -95,12 +122,19 @@ function openBind(pe) {
       name: pe.name || '',
       envId: pe.envId,
       sshCredId: pe.sshCredId || '',
+      gitCredId: pe.gitCredId || '',
+      gitRef: pe.gitRef || 'master',
+      syncMode: pe.syncMode || 'none',
+      remotePath: pe.remotePath || '',
       script: pe.script || '',
       workDir: pe.workDir || ''
     }
   } else {
     editingPeId.value = ''
-    bindForm.value = { name: '', envId: '', sshCredId: '', script: 'echo deploy && hostname', workDir: '' }
+    bindForm.value = {
+      ...emptyBindForm(),
+      script: 'echo deploy && hostname'
+    }
   }
   showBind.value = true
 }
@@ -110,6 +144,20 @@ function onBindEnvChange() {
   if (!bindSshCreds.value.some((c) => c.id === bindForm.value.sshCredId)) {
     bindForm.value.sshCredId = ''
   }
+  if (!bindGitCreds.value.some((c) => c.id === bindForm.value.gitCredId)) {
+    bindForm.value.gitCredId = ''
+  }
+}
+
+function taskSummary(pe) {
+  const lines = []
+  if (pe.syncMode === 'upload') {
+    lines.push(`git → ${pe.remotePath || '（未填远端）'} @ ${pe.gitRef || 'master'}`)
+  }
+  if (pe.workDir) lines.push(`dir: ${pe.workDir}`)
+  if (pe.script) lines.push(pe.script)
+  else if (pe.syncMode === 'upload') lines.push('（仅同步，无脚本）')
+  return lines.join('\n') || '（无脚本）'
 }
 
 async function saveBind() {
@@ -122,12 +170,22 @@ async function saveBind() {
     err.value = '请选择目标环境'
     return
   }
+  const upload = bindForm.value.syncMode === 'upload'
   if (!bindForm.value.sshCredId) {
     err.value = '请选择 SSH 凭据'
     return
   }
-  if (!String(bindForm.value.script || '').trim()) {
-    err.value = '请填写发布脚本'
+  if (upload) {
+    if (!bindForm.value.gitCredId) {
+      err.value = '请选择 Git 凭据'
+      return
+    }
+    if (!String(bindForm.value.remotePath || '').trim()) {
+      err.value = '请填写远端同步路径'
+      return
+    }
+  } else if (!String(bindForm.value.script || '').trim()) {
+    err.value = '请填写发布脚本（或改用 Git 上传同步）'
     return
   }
   busy.value = true
@@ -137,6 +195,10 @@ async function saveBind() {
       name: bindForm.value.name,
       envId: bindForm.value.envId,
       sshCredId: bindForm.value.sshCredId,
+      gitCredId: upload ? bindForm.value.gitCredId : '',
+      gitRef: upload ? bindForm.value.gitRef || 'master' : '',
+      syncMode: upload ? 'upload' : 'none',
+      remotePath: upload ? bindForm.value.remotePath : '',
       script: bindForm.value.script,
       workDir: bindForm.value.workDir
     }
@@ -264,7 +326,7 @@ onUnmounted(() => window.clearInterval(pollTimer))
     <div class="toolbar">
       <div>
         <h1>{{ project?.name || '项目' }}</h1>
-        <p class="page-desc">{{ project?.description || '为本项目添加发布任务：名称、目标环境、凭据与脚本，SSH 一键执行。同一环境可配置多条任务。' }}</p>
+        <p class="page-desc">{{ project?.description || '发布任务支持：仅 SSH 脚本，或 Git 拉取到 Pod 后再 SFTP 同步到目标机（可选再跑脚本）。' }}</p>
       </div>
       <div class="actions">
         <button type="button" class="btn" @click="router.push('/')">返回</button>
@@ -287,7 +349,7 @@ onUnmounted(() => window.clearInterval(pollTimer))
             <time v-if="pe.lastDeployAt" class="capsule-time">{{ new Date(pe.lastDeployAt).toLocaleString('zh-CN', { hour12: false }) }}</time>
             <span v-else class="capsule-time capsule-time-empty">尚未发布</span>
           </div>
-          <pre class="capsule-script">{{ pe.workDir ? `dir: ${pe.workDir}\n` : '' }}{{ pe.script || '（无脚本）' }}</pre>
+          <pre class="capsule-script">{{ taskSummary(pe) }}</pre>
         </div>
         <div class="capsule-foot capsule-actions">
           <div class="capsule-btns">
@@ -385,12 +447,47 @@ onUnmounted(() => window.clearInterval(pollTimer))
           </select>
         </div>
         <div class="form-row">
+          <label>同步模式</label>
+          <select v-model="bindForm.syncMode">
+            <option value="none">仅 SSH 脚本</option>
+            <option value="upload">Git 拉取 → SFTP 上传</option>
+          </select>
+        </div>
+        <template v-if="syncUpload">
+          <div class="form-row">
+            <label>Git 凭据</label>
+            <select v-model="bindForm.gitCredId">
+              <option value="">选择仓库凭据</option>
+              <option v-for="c in bindGitCreds" :key="c.id" :value="c.id">
+                {{ c.envId ? '[环境] ' : '[公共] ' }}{{ c.name }} · {{ c.host }}
+              </option>
+            </select>
+            <p class="muted" style="margin:0.35rem 0 0;font-size:0.85rem">
+              请用环境 Git 凭据填完整仓库 URL，并引用公共 Git 账号；公共凭据仅主机时无法 clone。
+            </p>
+          </div>
+          <div class="form-grid">
+            <div class="form-row">
+              <label>分支 / Tag</label>
+              <input v-model="bindForm.gitRef" placeholder="master" />
+            </div>
+            <div class="form-row">
+              <label>远端路径</label>
+              <input v-model="bindForm.remotePath" placeholder="/tmp/pys" />
+            </div>
+          </div>
+        </template>
+        <div class="form-row">
           <label>工作目录</label>
-          <input v-model="bindForm.workDir" placeholder="/opt/app" />
+          <input v-model="bindForm.workDir" placeholder="/opt/app（脚本 cd；可空）" />
         </div>
         <div class="form-row">
-          <label>发布脚本</label>
-          <textarea v-model="bindForm.script" rows="6" placeholder="bash 命令" />
+          <label>发布脚本{{ syncUpload ? '（可选）' : '' }}</label>
+          <textarea
+            v-model="bindForm.script"
+            rows="6"
+            :placeholder="syncUpload ? '同步完成后在远端执行；可留空' : 'bash 命令'"
+          />
         </div>
         <div class="actions">
           <button type="button" class="btn btn-primary" :disabled="busy" @click="saveBind">保存</button>

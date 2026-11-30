@@ -98,6 +98,10 @@ CREATE TABLE IF NOT EXISTS project_envs (
   env_id TEXT NOT NULL,
   name TEXT NOT NULL DEFAULT '',
   ssh_cred_id TEXT NOT NULL DEFAULT '',
+  git_cred_id TEXT NOT NULL DEFAULT '',
+  git_ref TEXT NOT NULL DEFAULT '',
+  sync_mode TEXT NOT NULL DEFAULT '',
+  remote_path TEXT NOT NULL DEFAULT '',
   script TEXT NOT NULL DEFAULT '',
   work_dir TEXT NOT NULL DEFAULT '',
   last_status TEXT NOT NULL DEFAULT '',
@@ -153,6 +157,45 @@ CREATE INDEX IF NOT EXISTS idx_pe_project ON project_envs(project_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_created ON deploy_jobs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_jobs_pe_created ON deploy_jobs(project_env_id, created_at DESC);
 `)
+	if err != nil {
+		return err
+	}
+	// Existing DBs created before git/sync columns.
+	for _, col := range []struct{ name, decl string }{
+		{"git_cred_id", "TEXT NOT NULL DEFAULT ''"},
+		{"git_ref", "TEXT NOT NULL DEFAULT ''"},
+		{"sync_mode", "TEXT NOT NULL DEFAULT ''"},
+		{"remote_path", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := s.ensureColumn("project_envs", col.name, col.decl); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) ensureColumn(table, column, decl string) error {
+	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + decl)
 	return err
 }
 

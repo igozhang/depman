@@ -97,14 +97,24 @@ type HostResolveInput struct {
 	Note     string `json:"note"`
 }
 
+// Sync modes for ProjectEnv: none = SSH script only; upload = git fetch then SFTP push.
+const (
+	SyncModeNone   = "none"
+	SyncModeUpload = "upload"
+)
+
 type ProjectEnv struct {
 	ID           string     `json:"id"`
 	ProjectID    string     `json:"projectId"`
 	EnvID        string     `json:"envId"`
 	Name         string     `json:"name"` // 发布任务名；可与环境一对多
 	SSHCredID    string     `json:"sshCredId,omitempty"`
+	GitCredID    string     `json:"gitCredId,omitempty"`
+	GitRef       string     `json:"gitRef,omitempty"`     // branch/tag; default master when syncing
+	SyncMode     string     `json:"syncMode,omitempty"`   // none | upload
+	RemotePath   string     `json:"remotePath,omitempty"` // remote dir for upload sync
 	Script       string     `json:"script"`
-	WorkDir      string     `json:"workDir,omitempty"`
+	WorkDir      string     `json:"workDir,omitempty"` // remote cd for script
 	LastStatus   string     `json:"lastStatus,omitempty"` // idle | running | ok | warn | failed
 	LastDeployAt *time.Time `json:"lastDeployAt,omitempty"`
 	DeployCount  int        `json:"deployCount"` // 累计发布次数（含已清理的历史）
@@ -113,13 +123,17 @@ type ProjectEnv struct {
 }
 
 type ProjectEnvInput struct {
-	ID        string `json:"id,omitempty"` // 有则更新，无则新建（不再按 project+env 唯一）
-	ProjectID string `json:"projectId"`
-	EnvID     string `json:"envId"`
-	Name      string `json:"name"`
-	SSHCredID string `json:"sshCredId"`
-	Script    string `json:"script"`
-	WorkDir   string `json:"workDir"`
+	ID         string `json:"id,omitempty"` // 有则更新，无则新建（不再按 project+env 唯一）
+	ProjectID  string `json:"projectId"`
+	EnvID      string `json:"envId"`
+	Name       string `json:"name"`
+	SSHCredID  string `json:"sshCredId"`
+	GitCredID  string `json:"gitCredId"`
+	GitRef     string `json:"gitRef"`
+	SyncMode   string `json:"syncMode"`
+	RemotePath string `json:"remotePath"`
+	Script     string `json:"script"`
+	WorkDir    string `json:"workDir"`
 }
 
 type ProjectCapsule struct {

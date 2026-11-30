@@ -357,8 +357,16 @@ func (h *Handler) Deploy(c *gin.Context) {
 		respond.Forbidden(c, "无权发布该项目/环境")
 		return
 	}
-	if strings.TrimSpace(pe.Script) == "" {
+	syncMode := strings.ToLower(strings.TrimSpace(pe.SyncMode))
+	if syncMode == "" {
+		syncMode = model.SyncModeNone
+	}
+	if syncMode == model.SyncModeNone && strings.TrimSpace(pe.Script) == "" {
 		respond.BadRequest(c, "未配置发布脚本")
+		return
+	}
+	if syncMode == model.SyncModeUpload && (strings.TrimSpace(pe.GitCredID) == "" || strings.TrimSpace(pe.RemotePath) == "") {
+		respond.BadRequest(c, "上传同步须配置 Git 凭据与远端路径")
 		return
 	}
 	if h.Runner == nil {

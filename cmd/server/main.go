@@ -67,7 +67,7 @@ func main() {
 	}()
 	defer close(cacheGCStop)
 
-	runner := &deploy.Runner{Store: st}
+	runner := &deploy.Runner{Store: st, Cache: cacheStore}
 	if err := hostfile.SyncFromStore(st); err != nil {
 		log.Printf("host resolves sync (%s): %v", hostfile.Path(), err)
 	} else {

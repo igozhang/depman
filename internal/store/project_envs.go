@@ -10,8 +10,10 @@ import (
 	"depman/internal/model"
 )
 
+const projectEnvSelect = `SELECT id, project_id, env_id, name, ssh_cred_id, git_cred_id, git_ref, sync_mode, remote_path, script, work_dir, last_status, last_deploy_at, deploy_count, created_at, updated_at FROM project_envs`
+
 func (s *Store) ListProjectEnvs(projectID string) ([]model.ProjectEnv, error) {
-	q := `SELECT id, project_id, env_id, name, ssh_cred_id, script, work_dir, last_status, last_deploy_at, deploy_count, created_at, updated_at FROM project_envs`
+	q := projectEnvSelect
 	var args []any
 	if projectID != "" {
 		q += ` WHERE project_id=?`
@@ -35,7 +37,7 @@ func (s *Store) ListProjectEnvs(projectID string) ([]model.ProjectEnv, error) {
 }
 
 func (s *Store) GetProjectEnv(id string) (model.ProjectEnv, error) {
-	row := s.db.QueryRow(`SELECT id, project_id, env_id, name, ssh_cred_id, script, work_dir, last_status, last_deploy_at, deploy_count, created_at, updated_at FROM project_envs WHERE id=?`, id)
+	row := s.db.QueryRow(projectEnvSelect+` WHERE id=?`, id)
 	pe, err := scanProjectEnv(row)
 	if err == sql.ErrNoRows {
 		return pe, ErrNotFound
@@ -47,7 +49,11 @@ func scanProjectEnv(row scanner) (model.ProjectEnv, error) {
 	var pe model.ProjectEnv
 	var lastDeploy sql.NullInt64
 	var cAt, uAt int64
-	err := row.Scan(&pe.ID, &pe.ProjectID, &pe.EnvID, &pe.Name, &pe.SSHCredID, &pe.Script, &pe.WorkDir, &pe.LastStatus, &lastDeploy, &pe.DeployCount, &cAt, &uAt)
+	err := row.Scan(
+		&pe.ID, &pe.ProjectID, &pe.EnvID, &pe.Name,
+		&pe.SSHCredID, &pe.GitCredID, &pe.GitRef, &pe.SyncMode, &pe.RemotePath,
+		&pe.Script, &pe.WorkDir, &pe.LastStatus, &lastDeploy, &pe.DeployCount, &cAt, &uAt,
+	)
 	if err != nil {
 		return pe, err
 	}
@@ -74,28 +80,78 @@ func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, er
 	if _, err := s.GetEnvironment(in.EnvID); err != nil {
 		return model.ProjectEnv{}, err
 	}
-	cid := strings.TrimSpace(in.SSHCredID)
-	if cid == "" {
-		return model.ProjectEnv{}, fmtError("请选择 SSH 凭据")
+
+	syncMode := strings.ToLower(strings.TrimSpace(in.SyncMode))
+	if syncMode == "" {
+		syncMode = model.SyncModeNone
 	}
-	cr, err := s.GetCredential(cid, false)
-	if err == ErrNotFound {
-		return model.ProjectEnv{}, fmtError("SSH 凭据不存在")
+	if syncMode != model.SyncModeNone && syncMode != model.SyncModeUpload {
+		return model.ProjectEnv{}, fmtError("同步模式须为 none 或 upload")
 	}
-	if err != nil {
-		return model.ProjectEnv{}, err
+	gitCredID := strings.TrimSpace(in.GitCredID)
+	gitRef := strings.TrimSpace(in.GitRef)
+	remotePath := strings.TrimSpace(in.RemotePath)
+	script := strings.TrimSpace(in.Script)
+	sshCredID := strings.TrimSpace(in.SSHCredID)
+
+	needSSH := script != "" || syncMode == model.SyncModeUpload
+	if needSSH {
+		if sshCredID == "" {
+			return model.ProjectEnv{}, fmtError("请选择 SSH 凭据")
+		}
+		cr, err := s.GetCredential(sshCredID, false)
+		if err == ErrNotFound {
+			return model.ProjectEnv{}, fmtError("SSH 凭据不存在")
+		}
+		if err != nil {
+			return model.ProjectEnv{}, err
+		}
+		if cr.Type != "ssh" {
+			return model.ProjectEnv{}, fmtError("发布凭据须为 ssh 类型")
+		}
+		if cr.EnvID != "" && cr.EnvID != in.EnvID {
+			return model.ProjectEnv{}, fmtError("SSH 凭据须为公共凭据或属于所选环境")
+		}
 	}
-	if cr.Type != "ssh" {
-		return model.ProjectEnv{}, fmtError("发布凭据须为 ssh 类型")
+
+	if syncMode == model.SyncModeUpload {
+		if gitCredID == "" {
+			return model.ProjectEnv{}, fmtError("上传同步须选择 Git 凭据")
+		}
+		if remotePath == "" {
+			return model.ProjectEnv{}, fmtError("上传同步须填写远端路径")
+		}
+		if gitRef == "" {
+			gitRef = "master"
+		}
+	} else {
+		gitCredID = ""
+		gitRef = ""
+		remotePath = ""
+		if script == "" {
+			return model.ProjectEnv{}, fmtError("发布脚本不能为空（或改用 Git 上传同步）")
+		}
 	}
-	if cr.EnvID != "" && cr.EnvID != in.EnvID {
-		return model.ProjectEnv{}, fmtError("SSH 凭据须为公共凭据或属于所选环境")
+
+	if gitCredID != "" {
+		gc, err := s.GetCredential(gitCredID, false)
+		if err == ErrNotFound {
+			return model.ProjectEnv{}, fmtError("Git 凭据不存在")
+		}
+		if err != nil {
+			return model.ProjectEnv{}, err
+		}
+		if gc.Type != "git" {
+			return model.ProjectEnv{}, fmtError("源凭据须为 git 类型")
+		}
+		if gc.EnvID != "" && gc.EnvID != in.EnvID {
+			return model.ProjectEnv{}, fmtError("Git 凭据须为公共凭据或属于所选环境")
+		}
 	}
-	if strings.TrimSpace(in.Script) == "" {
-		return model.ProjectEnv{}, fmtError("发布脚本不能为空")
-	}
+
 	now := nowUnix()
 	id := strings.TrimSpace(in.ID)
+	workDir := strings.TrimSpace(in.WorkDir)
 	if id != "" {
 		cur, err := s.GetProjectEnv(id)
 		if err != nil {
@@ -104,27 +160,31 @@ func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, er
 		if cur.ProjectID != in.ProjectID {
 			return cur, fmtError("不能更换所属项目")
 		}
-		_, err = s.db.Exec(`UPDATE project_envs SET env_id=?, name=?, ssh_cred_id=?, script=?, work_dir=?, updated_at=? WHERE id=?`,
-			in.EnvID, name, cid, in.Script, strings.TrimSpace(in.WorkDir), now, id)
+		_, err = s.db.Exec(`UPDATE project_envs SET env_id=?, name=?, ssh_cred_id=?, git_cred_id=?, git_ref=?, sync_mode=?, remote_path=?, script=?, work_dir=?, updated_at=? WHERE id=?`,
+			in.EnvID, name, sshCredID, gitCredID, gitRef, syncMode, remotePath, script, workDir, now, id)
 		if err != nil {
 			return cur, err
 		}
 		return s.GetProjectEnv(id)
 	}
 	pe := model.ProjectEnv{
-		ID:        uuid.NewString(),
-		ProjectID: in.ProjectID,
-		EnvID:     in.EnvID,
-		Name:      name,
-		SSHCredID: cid,
-		Script:    in.Script,
-		WorkDir:   strings.TrimSpace(in.WorkDir),
-		CreatedAt: time.Unix(now, 0),
-		UpdatedAt: time.Unix(now, 0),
+		ID:         uuid.NewString(),
+		ProjectID:  in.ProjectID,
+		EnvID:      in.EnvID,
+		Name:       name,
+		SSHCredID:  sshCredID,
+		GitCredID:  gitCredID,
+		GitRef:     gitRef,
+		SyncMode:   syncMode,
+		RemotePath: remotePath,
+		Script:     script,
+		WorkDir:    workDir,
+		CreatedAt:  time.Unix(now, 0),
+		UpdatedAt:  time.Unix(now, 0),
 	}
-	_, err = s.db.Exec(`INSERT INTO project_envs(id,project_id,env_id,name,ssh_cred_id,script,work_dir,last_status,deploy_count,created_at,updated_at)
-VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-		pe.ID, pe.ProjectID, pe.EnvID, pe.Name, pe.SSHCredID, pe.Script, pe.WorkDir, "", 0, now, now)
+	_, err := s.db.Exec(`INSERT INTO project_envs(id,project_id,env_id,name,ssh_cred_id,git_cred_id,git_ref,sync_mode,remote_path,script,work_dir,last_status,deploy_count,created_at,updated_at)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		pe.ID, pe.ProjectID, pe.EnvID, pe.Name, pe.SSHCredID, pe.GitCredID, pe.GitRef, pe.SyncMode, pe.RemotePath, pe.Script, pe.WorkDir, "", 0, now, now)
 	return pe, err
 }
 

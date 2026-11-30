@@ -4,9 +4,14 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"depman/internal/appconn"
+	"depman/internal/cache"
+	"depman/internal/connector/git"
 	connssh "depman/internal/connector/ssh"
 	"depman/internal/model"
 	"depman/internal/store"
@@ -14,6 +19,7 @@ import (
 
 type Runner struct {
 	Store *store.Store
+	Cache *cache.DiskStore
 }
 
 func (r *Runner) Start(jobID string) {
@@ -31,45 +37,161 @@ func (r *Runner) run(jobID string) {
 		_ = r.fail(jobID, "", "", err.Error())
 		return
 	}
-	if pe.SSHCredID == "" {
+
+	syncMode := strings.ToLower(strings.TrimSpace(pe.SyncMode))
+	if syncMode == "" {
+		syncMode = model.SyncModeNone
+	}
+	needSSH := strings.TrimSpace(pe.Script) != "" || syncMode == model.SyncModeUpload
+	if needSSH && pe.SSHCredID == "" {
 		_ = r.fail(jobID, pe.ID, "", "未配置 SSH 凭据")
 		return
 	}
-	cred, secret, err := r.Store.ResolveAuth(pe.SSHCredID)
-	if err != nil {
-		_ = r.fail(jobID, pe.ID, "", "读取 SSH 凭据失败: "+err.Error())
+	if syncMode == model.SyncModeUpload && pe.GitCredID == "" {
+		_ = r.fail(jobID, pe.ID, "", "上传同步未配置 Git 凭据")
 		return
 	}
+	if syncMode == model.SyncModeUpload && strings.TrimSpace(pe.RemotePath) == "" {
+		_ = r.fail(jobID, pe.ID, "", "上传同步未配置远端路径")
+		return
+	}
+	if syncMode == model.SyncModeNone && strings.TrimSpace(pe.Script) == "" {
+		_ = r.fail(jobID, pe.ID, "", "未配置发布脚本")
+		return
+	}
+
 	start := time.Now()
 	_ = r.Store.UpdateDeployJob(jobID, "running", "", "", &start, nil)
 	_ = r.Store.MarkProjectEnvDeploy(pe.ID, "running", start)
 
-	cli := connssh.New(connssh.ConfigFromSecret(cred.Host, cred.Port, cred.Username, secret))
-	res, err := cli.Run(context.Background(), pe.WorkDir, pe.Script, 15*time.Minute)
-	fin := time.Now()
-	port := cred.Port
-	if port <= 0 {
-		port = 22
+	var logBuf strings.Builder
+	appendLog := func(s string) {
+		logBuf.WriteString(s)
+		if !strings.HasSuffix(s, "\n") {
+			logBuf.WriteByte('\n')
+		}
+		_ = r.Store.UpdateDeployJob(jobID, "running", logBuf.String(), "", &start, nil)
 	}
-	user := strings.TrimSpace(cred.Username)
-	if user == "" {
-		user = "root"
+
+	ctx := context.Background()
+	var localDir string
+
+	if syncMode == model.SyncModeUpload {
+		if r.Cache == nil {
+			_ = r.fail(jobID, pe.ID, logBuf.String(), "内容缓存未配置，无法拉取 Git")
+			return
+		}
+		gitCred, gitSecret, err := r.Store.ResolveAuth(pe.GitCredID)
+		if err != nil {
+			_ = r.fail(jobID, pe.ID, logBuf.String(), "读取 Git 凭据失败: "+err.Error())
+			return
+		}
+		ref := strings.TrimSpace(pe.GitRef)
+		if ref == "" {
+			ref = "master"
+		}
+		cfg := appconn.GitConfig(gitCred, gitSecret)
+		localDir = filepath.Join(r.Cache.Root(), "jobs", jobID)
+		if err := os.MkdirAll(filepath.Dir(localDir), 0o755); err != nil {
+			_ = r.fail(jobID, pe.ID, logBuf.String(), "创建任务目录失败: "+err.Error())
+			return
+		}
+		appendLog(fmt.Sprintf("[depman] git fetch %s ref=%s → %s", cfg.Endpoint.BaseURL, ref, localDir))
+		if err := git.New(cfg).EnsureWorktree(ctx, localDir, ref); err != nil {
+			_ = r.fail(jobID, pe.ID, logBuf.String(), "Git 拉取失败: "+err.Error())
+			return
+		}
+		appendLog("[depman] git ok")
 	}
-	header := fmt.Sprintf("[depman] %s@%s:%d workDir=%q\n[depman] script:\n%s\n----------\n",
-		user, cred.Host, port, pe.WorkDir, pe.Script)
-	out := header + res.Output
+
+	var sshCli *connssh.Client
+	if needSSH {
+		cred, secret, err := r.Store.ResolveAuth(pe.SSHCredID)
+		if err != nil {
+			_ = r.fail(jobID, pe.ID, logBuf.String(), "读取 SSH 凭据失败: "+err.Error())
+			return
+		}
+		sshCli = connssh.New(connssh.ConfigFromSecret(cred.Host, cred.Port, cred.Username, secret))
+		port := cred.Port
+		if port <= 0 {
+			port = 22
+		}
+		user := strings.TrimSpace(cred.Username)
+		if user == "" {
+			user = "root"
+		}
+		appendLog(fmt.Sprintf("[depman] ssh %s@%s:%d", user, cred.Host, port))
+	}
+
+	if syncMode == model.SyncModeUpload {
+		appendLog(fmt.Sprintf("[depman] sftp upload → %s", pe.RemotePath))
+		n, err := sshCli.UploadDir(ctx, localDir, pe.RemotePath, 15*time.Minute)
+		if err != nil {
+			_ = r.fail(jobID, pe.ID, logBuf.String(), "上传失败: "+err.Error())
+			return
+		}
+		appendLog(fmt.Sprintf("[depman] upload ok (%d files)", n))
+	}
+
 	status := "ok"
 	errMsg := ""
-	if err != nil {
-		status = "failed"
-		errMsg = err.Error()
-	} else if res.HasStderr {
-		// 退出码 0 但 stderr 有内容 → 成功但有报错
-		status = "warn"
+	if strings.TrimSpace(pe.Script) != "" {
+		appendLog(fmt.Sprintf("[depman] workDir=%q\n[depman] script:\n%s\n----------", pe.WorkDir, pe.Script))
+		res, err := sshCli.Run(ctx, pe.WorkDir, pe.Script, 15*time.Minute)
+		logBuf.WriteString(res.Output)
+		if !strings.HasSuffix(res.Output, "\n") && res.Output != "" {
+			logBuf.WriteByte('\n')
+		}
+		if err != nil {
+			status = "failed"
+			errMsg = err.Error()
+		} else if res.HasStderr {
+			status = "warn"
+		}
 	}
-	_ = r.Store.UpdateDeployJob(jobID, status, out, errMsg, &start, &fin)
+
+	fin := time.Now()
+	_ = r.Store.UpdateDeployJob(jobID, status, logBuf.String(), errMsg, &start, &fin)
 	_ = r.Store.MarkProjectEnvDeploy(pe.ID, status, fin)
 	_ = r.Store.PruneDeployJobsKeepLatest(pe.ID, store.DeployHistoryKeep)
+	r.pruneJobDirs(pe.ID)
+}
+
+func (r *Runner) pruneJobDirs(projectEnvID string) {
+	if r.Cache == nil {
+		return
+	}
+	keep, err := r.Store.ListDeployJobsByProjectEnv(projectEnvID, store.DeployHistoryKeep)
+	if err != nil {
+		return
+	}
+	keepIDs := make(map[string]struct{}, len(keep))
+	for _, j := range keep {
+		keepIDs[j.ID] = struct{}{}
+	}
+	root := filepath.Join(r.Cache.Root(), "jobs")
+	ents, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	// Only remove job dirs that belong to this project-env's pruned jobs:
+	// we don't know ownership from dir name alone, so remove dirs whose job id
+	// is not in the keep set AND whose deploy_jobs row is gone.
+	for _, e := range ents {
+		if !e.IsDir() {
+			continue
+		}
+		id := e.Name()
+		if _, ok := keepIDs[id]; ok {
+			continue
+		}
+		if _, err := r.Store.GetDeployJob(id); err == nil {
+			continue // still referenced (other pe or race)
+		} else if err != store.ErrNotFound {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(root, id))
+	}
 }
 
 func (r *Runner) fail(jobID, peID, logTail, msg string) error {
@@ -78,6 +200,7 @@ func (r *Runner) fail(jobID, peID, logTail, msg string) error {
 	if peID != "" {
 		_ = r.Store.MarkProjectEnvDeploy(peID, "failed", fin)
 		_ = r.Store.PruneDeployJobsKeepLatest(peID, store.DeployHistoryKeep)
+		r.pruneJobDirs(peID)
 	}
 	return err
 }
