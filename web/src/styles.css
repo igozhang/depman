@@ -690,7 +690,6 @@ td.actions { margin-top: 0; white-space: nowrap; }
   background: var(--surface);
 }
 .history-item .log-box {
-  max-height: 280px;
   margin: 0;
   border-radius: 0;
   border-top: 1px solid var(--line);
@@ -714,7 +713,8 @@ td.actions { margin-top: 0; white-space: nowrap; }
   line-height: 1.35;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 200px;
+  /* 高度随内容增长，最多约 40 行，超出滚动 */
+  max-height: calc(1.35em * 40 + 20px);
   overflow: auto;
   background: #1e2a1e;
   color: #e2e8e2;
