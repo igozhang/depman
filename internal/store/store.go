@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS project_envs (
   env_id TEXT NOT NULL,
   name TEXT NOT NULL DEFAULT '',
   ssh_cred_id TEXT NOT NULL DEFAULT '',
+  ssh_cred_ids TEXT NOT NULL DEFAULT '[]',
   git_cred_id TEXT NOT NULL DEFAULT '',
   git_url TEXT NOT NULL DEFAULT '',
   git_ref TEXT NOT NULL DEFAULT '',
@@ -161,13 +162,14 @@ CREATE INDEX IF NOT EXISTS idx_jobs_pe_created ON deploy_jobs(project_env_id, cr
 	if err != nil {
 		return err
 	}
-	// Existing DBs created before git/sync columns.
+	// Existing DBs created before git/sync / multi-host columns.
 	for _, col := range []struct{ name, decl string }{
 		{"git_cred_id", "TEXT NOT NULL DEFAULT ''"},
 		{"git_url", "TEXT NOT NULL DEFAULT ''"},
 		{"git_ref", "TEXT NOT NULL DEFAULT ''"},
 		{"sync_mode", "TEXT NOT NULL DEFAULT ''"},
 		{"remote_path", "TEXT NOT NULL DEFAULT ''"},
+		{"ssh_cred_ids", "TEXT NOT NULL DEFAULT '[]'"},
 	} {
 		if err := s.ensureColumn("project_envs", col.name, col.decl); err != nil {
 			return err

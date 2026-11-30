@@ -27,6 +27,13 @@ type PingResult struct {
 func PingCredential(ctx context.Context, c model.Credential, secret string) PingResult {
 	switch strings.ToLower(strings.TrimSpace(c.Type)) {
 	case "ssh":
+		if strings.TrimSpace(c.Host) == "" {
+			return PingResult{
+				Kind:    connector.KindSSH,
+				OK:      true,
+				Message: "认证池（跳过）",
+			}
+		}
 		err := connssh.New(SSHConfig(c, secret)).Ping(ctx)
 		return wrapPing(connector.KindSSH, err)
 	case "harbor":

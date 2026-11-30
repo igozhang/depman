@@ -115,6 +115,68 @@ func TestProjectEnvAcceptsSharedSSH(t *testing.T) {
 	}
 }
 
+func TestAuthRefMustBeShared(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(filepath.Join(dir, "t.db"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	env, err := st.CreateEnvironment(model.EnvironmentInput{Name: "e", Kind: "dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := st.CreateCredential(model.CredentialInput{
+		EnvID: env.ID, Name: "a", Type: "ssh", Host: "10.0.0.1", Port: 22, Username: "u", Secret: "k",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.CreateCredential(model.CredentialInput{
+		EnvID: env.ID, Name: "b", Type: "ssh", Host: "10.0.0.2", Port: 22, AuthCredID: a.ID,
+	})
+	if err == nil {
+		t.Fatal("expected reject same-env auth ref")
+	}
+}
+
+func TestSharedSSHHostOptional(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(filepath.Join(dir, "t.db"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	c, err := st.CreateCredential(model.CredentialInput{
+		Name: "igo", Type: "ssh", Username: "igo", Secret: "pw",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Host != "" || c.Port != 22 {
+		t.Fatalf("want hostless port 22, got host=%q port=%d", c.Host, c.Port)
+	}
+
+	_, err = st.CreateCredential(model.CredentialInput{
+		Name: "bad-git", Type: "git", Username: "u", Secret: "p",
+	})
+	if err == nil {
+		t.Fatal("git still requires host")
+	}
+
+	env, err := st.CreateEnvironment(model.EnvironmentInput{Name: "e", Kind: "dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.CreateCredential(model.CredentialInput{
+		EnvID: env.ID, Name: "nohost", Type: "ssh", Username: "u", Secret: "p",
+	})
+	if err == nil {
+		t.Fatal("env ssh still requires host")
+	}
+}
+
 func TestListCredentialsSharedFilter(t *testing.T) {
 	dir := t.TempDir()
 	st, err := Open(filepath.Join(dir, "t.db"), dir)

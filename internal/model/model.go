@@ -52,7 +52,7 @@ type Tag struct {
 
 // Credential types: git | harbor | ssh | api
 // EnvID empty = shared pool; non-empty = belongs to that environment.
-// AuthCredID optionally references another credential (usually shared) for username/secret.
+// AuthCredID optionally references a shared (public) credential for username/secret.
 type Credential struct {
 	ID         string    `json:"id"`
 	EnvID      string    `json:"envId"`
@@ -108,12 +108,13 @@ type ProjectEnv struct {
 	ProjectID    string     `json:"projectId"`
 	EnvID        string     `json:"envId"`
 	Name         string     `json:"name"` // 发布任务名；可与环境一对多
-	SSHCredID    string     `json:"sshCredId,omitempty"`
-	GitCredID    string     `json:"gitCredId,omitempty"` // auth for git (shared host-only OK)
-	GitURL       string     `json:"gitUrl,omitempty"`    // full clone URL; required for upload sync
-	GitRef       string     `json:"gitRef,omitempty"`     // branch/tag; default master when syncing
-	SyncMode     string     `json:"syncMode,omitempty"`   // none | upload
-	RemotePath   string     `json:"remotePath,omitempty"` // remote dir for upload sync
+	SSHCredID    string     `json:"sshCredId,omitempty"`  // 兼容：首台主机；优先读 SSHCredIDs
+	SSHCredIDs   []string   `json:"sshCredIds,omitempty"` // 多台 SSH 主机（环境凭据）
+	GitCredID    string     `json:"gitCredId,omitempty"`  // auth for git (shared host-only OK)
+	GitURL       string     `json:"gitUrl,omitempty"`     // full clone URL; required for upload sync
+	GitRef       string     `json:"gitRef,omitempty"`      // branch/tag; default master when syncing
+	SyncMode     string     `json:"syncMode,omitempty"`    // none | upload
+	RemotePath   string     `json:"remotePath,omitempty"`  // remote dir for upload sync
 	Script       string     `json:"script"`
 	WorkDir      string     `json:"workDir,omitempty"` // remote cd for script
 	LastStatus   string     `json:"lastStatus,omitempty"` // idle | running | ok | warn | failed
@@ -124,18 +125,19 @@ type ProjectEnv struct {
 }
 
 type ProjectEnvInput struct {
-	ID         string `json:"id,omitempty"` // 有则更新，无则新建（不再按 project+env 唯一）
-	ProjectID  string `json:"projectId"`
-	EnvID      string `json:"envId"`
-	Name       string `json:"name"`
-	SSHCredID  string `json:"sshCredId"`
-	GitCredID  string `json:"gitCredId"`
-	GitURL     string `json:"gitUrl"`
-	GitRef     string `json:"gitRef"`
-	SyncMode   string `json:"syncMode"`
-	RemotePath string `json:"remotePath"`
-	Script     string `json:"script"`
-	WorkDir    string `json:"workDir"`
+	ID         string   `json:"id,omitempty"` // 有则更新，无则新建（不再按 project+env 唯一）
+	ProjectID  string   `json:"projectId"`
+	EnvID      string   `json:"envId"`
+	Name       string   `json:"name"`
+	SSHCredID  string   `json:"sshCredId"`  // 兼容单选
+	SSHCredIDs []string `json:"sshCredIds"` // 多选主机
+	GitCredID  string   `json:"gitCredId"`
+	GitURL     string   `json:"gitUrl"`
+	GitRef     string   `json:"gitRef"`
+	SyncMode   string   `json:"syncMode"`
+	RemotePath string   `json:"remotePath"`
+	Script     string   `json:"script"`
+	WorkDir    string   `json:"workDir"`
 }
 
 type ProjectCapsule struct {

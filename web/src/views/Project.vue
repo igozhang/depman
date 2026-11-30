@@ -39,7 +39,7 @@ function emptyBindForm() {
   return {
     name: '',
     envId: '',
-    sshCredId: '',
+    sshCredIds: [],
     gitCredId: '',
     gitUrl: '',
     gitRef: 'master',
@@ -50,12 +50,17 @@ function emptyBindForm() {
   }
 }
 
-/** 绑定抽屉：公共 SSH + 所选环境 SSH */
-const bindSshCreds = computed(() => {
+/** 发布目标：优先该环境 SSH 主机；兼容仍带主机的公共 SSH */
+const bindEnvSshHosts = computed(() => {
   const envId = bindForm.value.envId
-  const list = sshCreds.value
-  if (!envId) return list
-  return list.filter((c) => !c.envId || c.envId === envId)
+  if (!envId) return []
+  return sshCreds.value
+    .filter((c) => c.host && (c.envId === envId || !c.envId))
+    .slice()
+    .sort((a, b) => {
+      if (!!a.envId !== !!b.envId) return a.envId ? -1 : 1
+      return String(a.name || '').localeCompare(String(b.name || ''), 'zh')
+    })
 })
 
 /** 公共 / 环境 Git 认证凭据（仓库地址在任务的 gitUrl 填写） */
@@ -185,13 +190,21 @@ async function removeProject() {
   }
 }
 
+function peSshIds(pe) {
+  if (Array.isArray(pe?.sshCredIds) && pe.sshCredIds.length) {
+    return [...pe.sshCredIds]
+  }
+  if (pe?.sshCredId) return [pe.sshCredId]
+  return []
+}
+
 function openBind(pe) {
   if (pe) {
     editingPeId.value = pe.id
     bindForm.value = {
       name: pe.name || '',
       envId: pe.envId,
-      sshCredId: pe.sshCredId || '',
+      sshCredIds: peSshIds(pe),
       gitCredId: pe.gitCredId || '',
       gitUrl: pe.gitUrl || '',
       gitRef: pe.gitRef || 'master',
@@ -211,17 +224,31 @@ function openBind(pe) {
 }
 
 function onBindEnvChange() {
-  // 换环境后清掉不属于新环境的凭据
-  if (!bindSshCreds.value.some((c) => c.id === bindForm.value.sshCredId)) {
-    bindForm.value.sshCredId = ''
-  }
+  // 换环境：默认全选该环境 SSH 主机；清掉不属于新环境的 Git 认证
+  bindForm.value.sshCredIds = bindEnvSshHosts.value.map((c) => c.id)
   if (!bindGitCreds.value.some((c) => c.id === bindForm.value.gitCredId)) {
     bindForm.value.gitCredId = ''
   }
 }
 
+function selectAllSshHosts() {
+  bindForm.value.sshCredIds = bindEnvSshHosts.value.map((c) => c.id)
+}
+
+function clearSshHosts() {
+  bindForm.value.sshCredIds = []
+}
+
+function sshHostLabel(c) {
+  const port = c.port ? `:${c.port}` : ''
+  const scope = c.envId ? '' : '[公共] '
+  return `${scope}${c.name} · ${c.host}${port}`
+}
+
 function taskSummary(pe) {
   const lines = []
+  const n = peSshIds(pe).length
+  if (n > 0) lines.push(n === 1 ? '1 台主机' : `${n} 台主机`)
   if (pe.syncMode === 'upload') {
     lines.push(`${pe.gitUrl || '（未填仓库）'} @ ${pe.gitRef || 'master'}`)
     lines.push(`→ ${pe.remotePath || '（未填远端）'}`)
@@ -243,8 +270,9 @@ async function saveBind() {
     return
   }
   const upload = bindForm.value.syncMode === 'upload'
-  if (!bindForm.value.sshCredId) {
-    err.value = '请选择 SSH 凭据'
+  const sshCredIds = Array.isArray(bindForm.value.sshCredIds) ? bindForm.value.sshCredIds.filter(Boolean) : []
+  if (!sshCredIds.length) {
+    err.value = '请选择至少一台 SSH 主机'
     return
   }
   if (upload) {
@@ -276,7 +304,7 @@ async function saveBind() {
       projectId: id.value,
       name: bindForm.value.name,
       envId: bindForm.value.envId,
-      sshCredId: bindForm.value.sshCredId,
+      sshCredIds,
       gitCredId: upload ? bindForm.value.gitCredId : '',
       gitUrl: upload ? bindForm.value.gitUrl : '',
       gitRef: upload ? bindForm.value.gitRef || 'master' : '',
@@ -476,10 +504,9 @@ onUnmounted(() => {
             <button v-if="isSuper" type="button" class="btn btn-sm btn-danger" :disabled="busy" @click="removeBind(pe)">删</button>
           </div>
           <span
-            v-if="hasStatus(pe.lastStatus)"
             class="status-pill"
-            :class="statusClass(pe.lastStatus)"
-          >{{ statusLabel(pe.lastStatus) }}</span>
+            :class="hasStatus(pe.lastStatus) ? statusClass(pe.lastStatus) : 'status-idle'"
+          >{{ hasStatus(pe.lastStatus) ? statusLabel(pe.lastStatus) : '未发布' }}</span>
         </div>
       </article>
     </div>
@@ -588,13 +615,27 @@ onUnmounted(() => {
           </select>
         </div>
         <div class="form-row">
-          <label>SSH 凭据</label>
-          <select v-model="bindForm.sshCredId">
-            <option value="">选择凭据</option>
-            <option v-for="c in bindSshCreds" :key="c.id" :value="c.id">
-              {{ c.envId ? '' : '[公共] ' }}{{ c.name }} · {{ c.host }}
-            </option>
-          </select>
+          <label>SSH 主机</label>
+          <div class="ssh-host-picker">
+            <template v-if="!bindForm.envId">
+              <p class="muted form-hint" style="margin:0">请先选择目标环境</p>
+            </template>
+            <template v-else>
+              <div class="ssh-host-toolbar">
+                <button type="button" class="btn btn-sm" @click="selectAllSshHosts">全选</button>
+                <button type="button" class="btn btn-sm" @click="clearSshHosts">清空</button>
+                <span class="muted">已选 {{ bindForm.sshCredIds.length }} / {{ bindEnvSshHosts.length }}</span>
+              </div>
+              <label v-for="c in bindEnvSshHosts" :key="c.id" class="ssh-host-item">
+                <input v-model="bindForm.sshCredIds" type="checkbox" :value="c.id" />
+                <span>{{ sshHostLabel(c) }}</span>
+              </label>
+              <p v-if="!bindEnvSshHosts.length" class="muted form-hint" style="margin:0">
+                该环境暂无 SSH 主机，请先在「环境」中添加
+              </p>
+            </template>
+          </div>
+          <p class="muted form-hint">默认全选；可取消部分。公共无主机凭据不在此列出。</p>
         </div>
         <div class="form-row">
           <label>同步模式</label>

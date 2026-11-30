@@ -42,9 +42,13 @@ func (r *Runner) run(jobID string) {
 	if syncMode == "" {
 		syncMode = model.SyncModeNone
 	}
+	sshIDs := pe.SSHCredIDs
+	if len(sshIDs) == 0 && strings.TrimSpace(pe.SSHCredID) != "" {
+		sshIDs = []string{pe.SSHCredID}
+	}
 	needSSH := strings.TrimSpace(pe.Script) != "" || syncMode == model.SyncModeUpload
-	if needSSH && pe.SSHCredID == "" {
-		_ = r.fail(jobID, pe.ID, "", "未配置 SSH 凭据")
+	if needSSH && len(sshIDs) == 0 {
+		_ = r.fail(jobID, pe.ID, "", "未配置 SSH 主机")
 		return
 	}
 	if syncMode == model.SyncModeUpload && pe.GitCredID == "" {
@@ -126,14 +130,31 @@ func (r *Runner) run(jobID string) {
 		}
 	}
 
-	var sshCli *connssh.Client
-	if needSSH {
-		cred, secret, err := r.Store.ResolveAuth(pe.SSHCredID)
+	remotePath := strings.TrimSpace(pe.RemotePath)
+	if syncMode == model.SyncModeUpload {
+		if remotePath == "" {
+			remotePath = defaultRemotePath(time.Now())
+			appendLog("[depman] remotePath empty → " + remotePath)
+		}
+	}
+
+	status := "ok"
+	errMsg := ""
+	total := len(sshIDs)
+	if total == 0 {
+		total = 1
+	}
+	for i, sshID := range sshIDs {
+		cred, secret, err := r.Store.ResolveAuth(sshID)
 		if err != nil {
 			_ = r.fail(jobID, pe.ID, logBuf.String(), "读取 SSH 凭据失败: "+err.Error())
 			return
 		}
-		sshCli = connssh.New(connssh.ConfigFromSecret(cred.Host, cred.Port, cred.Username, secret))
+		if strings.TrimSpace(cred.Host) == "" {
+			_ = r.fail(jobID, pe.ID, logBuf.String(), "SSH 凭据未填写主机（公共认证池不能直接作为发布目标）")
+			return
+		}
+		sshCli := connssh.New(connssh.ConfigFromSecret(cred.Host, cred.Port, cred.Username, secret))
 		port := cred.Port
 		if port <= 0 {
 			port = 22
@@ -142,42 +163,38 @@ func (r *Runner) run(jobID string) {
 		if user == "" {
 			user = "root"
 		}
-		appendLog(fmt.Sprintf("[depman] ssh %s@%s:%d", user, cred.Host, port))
-	}
+		appendLog(fmt.Sprintf("[depman] === host %d/%d: %s@%s:%d ===", i+1, total, user, cred.Host, port))
 
-	if syncMode == model.SyncModeUpload {
-		remotePath := strings.TrimSpace(pe.RemotePath)
-		if remotePath == "" {
-			remotePath = defaultRemotePath(time.Now())
-			appendLog("[depman] remotePath empty → " + remotePath)
+		if syncMode == model.SyncModeUpload {
+			appendLog(fmt.Sprintf("[depman] sftp upload → %s", remotePath))
+			n, err := sshCli.UploadDir(ctx, localDir, remotePath, 15*time.Minute)
+			if err != nil {
+				_ = r.fail(jobID, pe.ID, logBuf.String(), fmt.Sprintf("上传失败 (%s): %s", cred.Host, err.Error()))
+				return
+			}
+			if n == 0 {
+				_ = r.fail(jobID, pe.ID, logBuf.String(), fmt.Sprintf("上传结果为 0 个文件 (%s)", cred.Host))
+				return
+			}
+			appendLog(fmt.Sprintf("[depman] upload ok (%d files) → %s", n, remotePath))
 		}
-		appendLog(fmt.Sprintf("[depman] sftp upload → %s", remotePath))
-		n, err := sshCli.UploadDir(ctx, localDir, remotePath, 15*time.Minute)
-		if err != nil {
-			_ = r.fail(jobID, pe.ID, logBuf.String(), "上传失败: "+err.Error())
-			return
-		}
-		if n == 0 {
-			_ = r.fail(jobID, pe.ID, logBuf.String(), "上传结果为 0 个文件")
-			return
-		}
-		appendLog(fmt.Sprintf("[depman] upload ok (%d files) → %s", n, remotePath))
-	}
 
-	status := "ok"
-	errMsg := ""
-	if strings.TrimSpace(pe.Script) != "" {
-		appendLog(fmt.Sprintf("[depman] workDir=%q\n[depman] script:\n%s\n----------", pe.WorkDir, pe.Script))
-		res, err := sshCli.Run(ctx, pe.WorkDir, pe.Script, 15*time.Minute)
-		logBuf.WriteString(res.Output)
-		if !strings.HasSuffix(res.Output, "\n") && res.Output != "" {
-			logBuf.WriteByte('\n')
-		}
-		if err != nil {
-			status = "failed"
-			errMsg = err.Error()
-		} else if res.HasStderr {
-			status = "warn"
+		if strings.TrimSpace(pe.Script) != "" {
+			appendLog(fmt.Sprintf("[depman] workDir=%q\n[depman] script:\n%s\n----------", pe.WorkDir, pe.Script))
+			res, err := sshCli.Run(ctx, pe.WorkDir, pe.Script, 15*time.Minute)
+			logBuf.WriteString(res.Output)
+			if !strings.HasSuffix(res.Output, "\n") && res.Output != "" {
+				logBuf.WriteByte('\n')
+			}
+			_ = r.Store.UpdateDeployJob(jobID, "running", logBuf.String(), "", &start, nil)
+			if err != nil {
+				status = "failed"
+				errMsg = fmt.Sprintf("%s: %s", cred.Host, err.Error())
+				break
+			}
+			if res.HasStderr && status == "ok" {
+				status = "warn"
+			}
 		}
 	}
 

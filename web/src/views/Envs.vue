@@ -21,6 +21,8 @@ const editingResolveId = ref('')
 const tagDraft = ref('')
 /** @type {import('vue').Ref<'shared'|'env'>} */
 const credScope = ref('shared')
+/** 由「复制」打开的新建抽屉 */
+const credFromCopy = ref(false)
 const envForm = ref({ name: '', kind: 'dev', description: '', tags: [] })
 const credForm = ref(emptyCredForm())
 const resolveForm = ref(emptyResolveForm())
@@ -66,6 +68,9 @@ watch(
   (type) => {
     if (skipPortReset) return
     credForm.value.port = defaultPortForType(type)
+    if (credScope.value === 'shared' && type === 'ssh') {
+      credForm.value.host = ''
+    }
     if (credForm.value.authCredId) {
       const ok = authOptions.value.some((c) => c.id === credForm.value.authCredId)
       if (!ok) credForm.value.authCredId = ''
@@ -103,18 +108,23 @@ const resolveDrawerTitle = computed(() => (editingResolveId.value ? '编辑解�
 
 const usesAuthRef = computed(() => credScope.value === 'env')
 
+/** 环境凭据仅可引用公共凭据（不可引用同环境其它条目） */
 const authOptions = computed(() => {
   const typ = credForm.value.type
-  const envId = credForm.value.envId
   return creds.value.filter((c) => {
+    if (c.envId) return false
     if (c.type !== typ) return false
     if (c.authCredId) return false
-    if (editingCredId.value && c.id === editingCredId.value) return false
-    return !c.envId || c.envId === envId
+    return true
   })
 })
 
 const hideLocalSecret = computed(() => !!credForm.value.authCredId)
+
+/** 公共 SSH：仅认证池，不填主机 */
+const sharedSshAuthOnly = computed(
+  () => credScope.value === 'shared' && credForm.value.type === 'ssh'
+)
 
 function credsOf(envId) {
   return creds.value.filter((c) => c.envId === envId)
@@ -125,13 +135,46 @@ function credName(id) {
   return creds.value.find((c) => c.id === id)?.name || id
 }
 
+/** 仅当引用目标为同类型公共凭据时有效 */
+function validPublicAuthId(c) {
+  const id = c?.authCredId || ''
+  if (!id) return ''
+  const ref = creds.value.find((x) => x.id === id)
+  if (!ref || ref.envId || ref.authCredId) return ''
+  if (c?.type && ref.type !== c.type) return ''
+  return id
+}
+
+function authColText(c) {
+  if (!c?.authCredId) return c?.username || '—'
+  if (!validPublicAuthId(c)) return '引用失效'
+  return `引用 · ${credName(c.authCredId)}`
+}
+
+function authOptionLabel(a) {
+  if (a.host) return `${a.name} · ${a.host}`
+  if (a.type === 'ssh' && a.port) return `${a.name} · 端口 ${a.port}`
+  return a.name
+}
+
+function connText(c) {
+  const st = testStatus.value[c.id]
+  if (!st) return '—'
+  return st.msg || (st.ok ? '成功' : '失败')
+}
+
 /** Show effective dial target when port is protocol-default (esp. git → https/443). */
 function formatCredEndpoint(c) {
   const host = c?.host || ''
+  if (!host) {
+    if (c?.type === 'ssh') {
+      return c.port ? `认证池 · 端口 ${c.port}` : '认证池'
+    }
+    return '—'
+  }
   if (c?.port) return `${host}:${c.port}`
   if (
     c?.type === 'git' &&
-    host &&
     !String(host).includes('://') &&
     !String(host).startsWith('git@')
   ) {
@@ -168,6 +211,7 @@ async function toggleReveal() {
 
 function openCreateSharedCred() {
   editingCredId.value = ''
+  credFromCopy.value = false
   credScope.value = 'shared'
   skipPortReset = true
   credForm.value = { ...emptyCredForm(), type: 'git', port: 0 }
@@ -179,6 +223,7 @@ function openCreateSharedCred() {
 
 function openCreateEnvCred(env) {
   editingCredId.value = ''
+  credFromCopy.value = false
   credScope.value = 'env'
   skipPortReset = true
   credForm.value = {
@@ -195,18 +240,44 @@ function openCreateEnvCred(env) {
 
 function openEditCred(c) {
   editingCredId.value = c.id
+  credFromCopy.value = false
   credScope.value = c.envId ? 'env' : 'shared'
   skipPortReset = true
+  const authId = validPublicAuthId(c)
   credForm.value = {
     envId: c.envId || '',
     name: c.name || '',
     type: c.type || 'ssh',
     host: c.host || '',
     port: c.port ?? defaultPortForType(c.type || 'ssh'),
-    username: c.username || '',
+    username: authId ? '' : c.username || '',
     secret: '',
     extra: c.extra || '',
-    authCredId: c.authCredId || ''
+    authCredId: authId
+  }
+  showCred.value = true
+  nextTick(() => {
+    skipPortReset = false
+  })
+}
+
+/** 复制为新建：预填字段，改名称/主机后保存即可 */
+function openCopyCred(c) {
+  editingCredId.value = ''
+  credFromCopy.value = true
+  credScope.value = c.envId ? 'env' : 'shared'
+  skipPortReset = true
+  const authId = validPublicAuthId(c)
+  credForm.value = {
+    envId: c.envId || '',
+    name: c.name || '',
+    type: c.type || 'ssh',
+    host: c.host || '',
+    port: c.port ?? defaultPortForType(c.type || 'ssh'),
+    username: authId ? '' : c.username || '',
+    secret: '',
+    extra: c.extra || '',
+    authCredId: authId
   }
   showCred.value = true
   nextTick(() => {
@@ -314,6 +385,10 @@ async function saveCred() {
       err.value = '请选择环境'
       return
     }
+    if (credScope.value === 'shared' && body.type === 'ssh') {
+      body.host = ''
+      if (!body.port) body.port = 22
+    }
     if (body.authCredId) {
       body.username = ''
       body.secret = ''
@@ -326,6 +401,7 @@ async function saveCred() {
     }
     showCred.value = false
     editingCredId.value = ''
+    credFromCopy.value = false
     credForm.value = emptyCredForm()
     await load()
   } catch (e) {
@@ -513,17 +589,16 @@ onMounted(load)
               <code v-if="reveal && c.secret">{{ c.secret }}</code>
               <span v-else>{{ c.secretSet ? '••••••••' : '（无）' }}</span>
             </td>
-            <td>
+            <td class="conn">
               <span
-                v-if="testStatus[c.id]"
-                class="ops-msg"
-                style="margin:0;display:inline"
+                class="conn-status"
                 :class="{
-                  'is-ok': testStatus[c.id].ok === true,
-                  'is-err': testStatus[c.id].ok === false
+                  'is-ok': testStatus[c.id]?.ok === true,
+                  'is-err': testStatus[c.id]?.ok === false,
+                  muted: !testStatus[c.id]
                 }"
-              >{{ testStatus[c.id].msg }}</span>
-              <span v-else class="muted">—</span>
+                :title="connText(c)"
+              >{{ connText(c) }}</span>
             </td>
             <td class="actions">
               <button
@@ -533,6 +608,7 @@ onMounted(load)
                 :disabled="testStatus[c.id]?.busy"
                 @click="testCred(c)"
               >测试</button>
+              <button v-if="isSuper" type="button" class="btn btn-sm" @click="openCopyCred(c)">复制</button>
               <button v-if="isSuper" type="button" class="btn btn-sm" @click="openEditCred(c)">编辑</button>
               <button v-if="isSuper" type="button" class="btn btn-sm btn-danger" @click="removeCred(c.id)">删</button>
             </td>
@@ -579,27 +655,26 @@ onMounted(load)
             <td>{{ c.type }}</td>
             <td>{{ formatCredEndpoint(c) }}</td>
             <td>
-              <template v-if="c.authCredId">引用 · {{ credName(c.authCredId) }}</template>
-              <template v-else>{{ c.username || '—' }}</template>
+              <span :class="{ 'text-danger': c.authCredId && !validPublicAuthId(c) }">{{ authColText(c) }}</span>
             </td>
             <td>
-              <template v-if="c.authCredId"><span class="muted">随认证凭据</span></template>
+              <template v-if="validPublicAuthId(c)"><span class="muted">随认证</span></template>
+              <template v-else-if="c.authCredId"><span class="muted">—</span></template>
               <template v-else>
                 <code v-if="reveal && c.secret">{{ c.secret }}</code>
                 <span v-else>{{ c.secretSet ? '••••••••' : '（无）' }}</span>
               </template>
             </td>
-            <td>
+            <td class="conn">
               <span
-                v-if="testStatus[c.id]"
-                class="ops-msg"
-                style="margin:0;display:inline"
+                class="conn-status"
                 :class="{
-                  'is-ok': testStatus[c.id].ok === true,
-                  'is-err': testStatus[c.id].ok === false
+                  'is-ok': testStatus[c.id]?.ok === true,
+                  'is-err': testStatus[c.id]?.ok === false,
+                  muted: !testStatus[c.id]
                 }"
-              >{{ testStatus[c.id].msg }}</span>
-              <span v-else class="muted">—</span>
+                :title="connText(c)"
+              >{{ connText(c) }}</span>
             </td>
             <td class="actions">
               <button
@@ -609,6 +684,7 @@ onMounted(load)
                 :disabled="testStatus[c.id]?.busy"
                 @click="testCred(c)"
               >测试</button>
+              <button v-if="isSuper" type="button" class="btn btn-sm" @click="openCopyCred(c)">复制</button>
               <button v-if="isSuper" type="button" class="btn btn-sm" @click="openEditCred(c)">编辑</button>
               <button v-if="isSuper" type="button" class="btn btn-sm btn-danger" @click="removeCred(c.id)">删</button>
             </td>
@@ -640,22 +716,23 @@ onMounted(load)
         </div>
         <div class="form-row">
           <label>标签</label>
-          <div class="tag-list" style="margin-bottom:6px" v-if="envForm.tags?.length">
+          <div class="tag-list tag-list-edit">
             <span v-for="t in envForm.tags" :key="t" class="tag-chip">
               {{ t }}
               <button type="button" title="移除" @click="removeTag(t)">×</button>
             </span>
+            <span v-if="!envForm.tags?.length" class="muted tag-list-empty">尚未添加</span>
           </div>
           <div class="tag-input-row">
             <input
               v-model="tagDraft"
               maxlength="15"
-              placeholder="选择或输入，回车添加（少于16字，全局最多30）"
+              placeholder="选择或输入，回车添加（少于16字）"
               @keydown="onTagKeydown"
             />
             <button type="button" class="btn btn-sm" @click="addTag(tagDraft)">添加</button>
           </div>
-          <div v-if="unusedTags.length" class="tag-suggest">
+          <div class="tag-suggest">
             <button
               v-for="t in unusedTags"
               :key="t.id"
@@ -665,6 +742,7 @@ onMounted(load)
             >
               {{ t.name }}
             </button>
+            <span v-if="!unusedTags.length" class="muted tag-list-empty">无更多可选标签</span>
           </div>
         </div>
         <div class="form-row">
@@ -683,8 +761,10 @@ onMounted(load)
           <h2 style="margin:0;font-size:1.1rem">{{ credDrawerTitle }}</h2>
           <button type="button" class="btn btn-sm" @click="showCred = false">关闭</button>
         </div>
-        <p v-if="credScope === 'shared'" class="muted" style="margin:0 0 0.75rem">
-          公共凭据只存服务主机与账号；具体仓库/集群目标在环境凭据里填写并引用此处认证。
+        <p class="drawer-tip muted">
+          <template v-if="credScope === 'shared'">公共凭据存账号；SSH 可不填主机，供环境凭据引用。</template>
+          <template v-else-if="credFromCopy">复制预填：改名称/主机后保存（密钥不复制；已引用公共认证则无需再填）。</template>
+          <template v-else>环境凭据填主机/目标；认证仅可引用公共凭据。</template>
         </p>
         <div v-if="credScope === 'env'" class="form-row">
           <label>环境</label>
@@ -713,22 +793,31 @@ onMounted(load)
             <label>{{ credScope === 'shared' ? '主机' : '主机 / 仓库地址' }}</label>
             <input
               v-model="credForm.host"
+              :disabled="sharedSshAuthOnly"
               :placeholder="
-                credForm.type === 'git'
-                  ? credScope === 'shared'
-                    ? 'gitlab.example.com 或 http://… / https://…'
-                    : 'https://gitlab.example.com/group/repo.git'
-                  : ''
+                sharedSshAuthOnly
+                  ? '无需填写（认证池）'
+                  : credForm.type === 'git'
+                    ? credScope === 'shared'
+                      ? 'gitlab.example.com 或 http://… / https://…'
+                      : 'https://gitlab.example.com/group/repo.git'
+                    : ''
               "
             />
           </div>
           <div class="form-row">
-            <label>端口</label>
+            <label>端口{{ sharedSshAuthOnly ? '（选填）' : '' }}</label>
             <input
               v-model="credForm.port"
               type="number"
               min="0"
-              :placeholder="credForm.type === 'git' ? '0=https/443；HTTP 填 80' : ''"
+              :placeholder="
+                sharedSshAuthOnly
+                  ? '默认 22'
+                  : credForm.type === 'git'
+                    ? '0=https/443；HTTP 填 80'
+                    : ''
+              "
             />
           </div>
         </div>
@@ -737,28 +826,28 @@ onMounted(load)
           <select v-model="credForm.authCredId">
             <option value="">本条自带账号（不引用）</option>
             <option v-for="a in authOptions" :key="a.id" :value="a.id">
-              {{ a.envId ? '[环境] ' : '[公共] ' }}{{ a.name }} · {{ a.host }}
+              {{ authOptionLabel(a) }}
             </option>
           </select>
-          <p v-if="credForm.type === 'git'" class="muted" style="margin:0.35rem 0 0;font-size:0.85rem">
-            主机填完整仓库 URL（HTTP 服务用 http://…，勿写 https 除非 443 可达）；认证选公共 Git 账号即可。
-          </p>
+          <p class="muted form-hint">仅可选公共凭据；同环境其它条目不可引用。</p>
         </div>
-        <template v-if="!hideLocalSecret">
-          <div class="form-row">
-            <label>用户名</label>
-            <input v-model="credForm.username" />
-          </div>
-          <div class="form-row">
-            <label>密码 / 私钥 / Token</label>
-            <textarea
-              v-model="credForm.secret"
-              rows="4"
-              :placeholder="editingCredId ? '留空则保留原密钥；填写则覆盖' : '不明文列表展示；含 PRIVATE KEY 则按私钥认证'"
-            />
-          </div>
-        </template>
-        <p v-else class="muted" style="margin:0 0 0.75rem">已引用认证凭据，用户名与密钥由其提供。</p>
+        <div class="cred-secret-block">
+          <template v-if="!hideLocalSecret">
+            <div class="form-row">
+              <label>用户名</label>
+              <input v-model="credForm.username" />
+            </div>
+            <div class="form-row">
+              <label>密码 / 私钥 / Token</label>
+              <textarea
+                v-model="credForm.secret"
+                rows="3"
+                :placeholder="editingCredId ? '留空则保留原密钥；填写则覆盖' : '不明文列表展示；含 PRIVATE KEY 则按私钥认证'"
+              />
+            </div>
+          </template>
+          <p v-else class="muted form-hint">已引用公共认证，用户名与密钥由其提供。</p>
+        </div>
         <div class="actions">
           <button type="button" class="btn btn-primary" @click="saveCred">保存</button>
         </div>

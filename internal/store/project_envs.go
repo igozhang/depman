@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"net/url"
 	"strings"
 	"time"
@@ -11,7 +12,7 @@ import (
 	"depman/internal/model"
 )
 
-const projectEnvSelect = `SELECT id, project_id, env_id, name, ssh_cred_id, git_cred_id, git_url, git_ref, sync_mode, remote_path, script, work_dir, last_status, last_deploy_at, deploy_count, created_at, updated_at FROM project_envs`
+const projectEnvSelect = `SELECT id, project_id, env_id, name, ssh_cred_id, ssh_cred_ids, git_cred_id, git_url, git_ref, sync_mode, remote_path, script, work_dir, last_status, last_deploy_at, deploy_count, created_at, updated_at FROM project_envs`
 
 func (s *Store) ListProjectEnvs(projectID string) ([]model.ProjectEnv, error) {
 	q := projectEnvSelect
@@ -50,13 +51,18 @@ func scanProjectEnv(row scanner) (model.ProjectEnv, error) {
 	var pe model.ProjectEnv
 	var lastDeploy sql.NullInt64
 	var cAt, uAt int64
+	var sshIDsRaw string
 	err := row.Scan(
 		&pe.ID, &pe.ProjectID, &pe.EnvID, &pe.Name,
-		&pe.SSHCredID, &pe.GitCredID, &pe.GitURL, &pe.GitRef, &pe.SyncMode, &pe.RemotePath,
+		&pe.SSHCredID, &sshIDsRaw, &pe.GitCredID, &pe.GitURL, &pe.GitRef, &pe.SyncMode, &pe.RemotePath,
 		&pe.Script, &pe.WorkDir, &pe.LastStatus, &lastDeploy, &pe.DeployCount, &cAt, &uAt,
 	)
 	if err != nil {
 		return pe, err
+	}
+	pe.SSHCredIDs = decodeSSHCredIDs(sshIDsRaw, pe.SSHCredID)
+	if len(pe.SSHCredIDs) > 0 {
+		pe.SSHCredID = pe.SSHCredIDs[0]
 	}
 	pe.CreatedAt = time.Unix(cAt, 0)
 	pe.UpdatedAt = time.Unix(uAt, 0)
@@ -65,6 +71,65 @@ func scanProjectEnv(row scanner) (model.ProjectEnv, error) {
 		pe.LastDeployAt = &t
 	}
 	return pe, nil
+}
+
+func encodeSSHCredIDs(ids []string) string {
+	ids = normalizeSSHCredIDs(ids)
+	if len(ids) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(ids)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
+func decodeSSHCredIDs(raw, legacy string) []string {
+	raw = strings.TrimSpace(raw)
+	var ids []string
+	if raw != "" && raw != "[]" {
+		_ = json.Unmarshal([]byte(raw), &ids)
+	}
+	ids = normalizeSSHCredIDs(ids)
+	if len(ids) == 0 {
+		if legacy = strings.TrimSpace(legacy); legacy != "" {
+			return []string{legacy}
+		}
+		return nil
+	}
+	return ids
+}
+
+func normalizeSSHCredIDs(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+func mergeSSHCredInput(ids []string, legacy string) []string {
+	ids = normalizeSSHCredIDs(ids)
+	if len(ids) > 0 {
+		return ids
+	}
+	if legacy = strings.TrimSpace(legacy); legacy != "" {
+		return []string{legacy}
+	}
+	return nil
 }
 
 func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, error) {
@@ -94,25 +159,35 @@ func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, er
 	gitRef := strings.TrimSpace(in.GitRef)
 	remotePath := strings.TrimSpace(in.RemotePath)
 	script := strings.TrimSpace(in.Script)
-	sshCredID := strings.TrimSpace(in.SSHCredID)
+	sshCredIDs := mergeSSHCredInput(in.SSHCredIDs, in.SSHCredID)
+	sshCredID := ""
+	if len(sshCredIDs) > 0 {
+		sshCredID = sshCredIDs[0]
+	}
+	sshCredIDsJSON := encodeSSHCredIDs(sshCredIDs)
 
 	needSSH := script != "" || syncMode == model.SyncModeUpload
 	if needSSH {
-		if sshCredID == "" {
-			return model.ProjectEnv{}, fmtError("请选择 SSH 凭据")
+		if len(sshCredIDs) == 0 {
+			return model.ProjectEnv{}, fmtError("请选择至少一台 SSH 主机")
 		}
-		cr, err := s.GetCredential(sshCredID, false)
-		if err == ErrNotFound {
-			return model.ProjectEnv{}, fmtError("SSH 凭据不存在")
-		}
-		if err != nil {
-			return model.ProjectEnv{}, err
-		}
-		if cr.Type != "ssh" {
-			return model.ProjectEnv{}, fmtError("发布凭据须为 ssh 类型")
-		}
-		if cr.EnvID != "" && cr.EnvID != in.EnvID {
-			return model.ProjectEnv{}, fmtError("SSH 凭据须为公共凭据或属于所选环境")
+		for _, id := range sshCredIDs {
+			cr, err := s.GetCredential(id, false)
+			if err == ErrNotFound {
+				return model.ProjectEnv{}, fmtError("SSH 凭据不存在")
+			}
+			if err != nil {
+				return model.ProjectEnv{}, err
+			}
+			if cr.Type != "ssh" {
+				return model.ProjectEnv{}, fmtError("发布凭据须为 ssh 类型")
+			}
+			if strings.TrimSpace(cr.Host) == "" {
+				return model.ProjectEnv{}, fmtError("SSH 主机凭据须填写主机地址（公共无主机凭据仅作认证池）")
+			}
+			if cr.EnvID != "" && cr.EnvID != in.EnvID {
+				return model.ProjectEnv{}, fmtError("SSH 凭据须为公共凭据或属于所选环境")
+			}
 		}
 	}
 
@@ -167,8 +242,8 @@ func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, er
 		if cur.ProjectID != in.ProjectID {
 			return cur, fmtError("不能更换所属项目")
 		}
-		_, err = s.db.Exec(`UPDATE project_envs SET env_id=?, name=?, ssh_cred_id=?, git_cred_id=?, git_url=?, git_ref=?, sync_mode=?, remote_path=?, script=?, work_dir=?, updated_at=? WHERE id=?`,
-			in.EnvID, name, sshCredID, gitCredID, gitURL, gitRef, syncMode, remotePath, script, workDir, now, id)
+		_, err = s.db.Exec(`UPDATE project_envs SET env_id=?, name=?, ssh_cred_id=?, ssh_cred_ids=?, git_cred_id=?, git_url=?, git_ref=?, sync_mode=?, remote_path=?, script=?, work_dir=?, updated_at=? WHERE id=?`,
+			in.EnvID, name, sshCredID, sshCredIDsJSON, gitCredID, gitURL, gitRef, syncMode, remotePath, script, workDir, now, id)
 		if err != nil {
 			return cur, err
 		}
@@ -180,6 +255,7 @@ func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, er
 		EnvID:      in.EnvID,
 		Name:       name,
 		SSHCredID:  sshCredID,
+		SSHCredIDs: sshCredIDs,
 		GitCredID:  gitCredID,
 		GitURL:     gitURL,
 		GitRef:     gitRef,
@@ -190,9 +266,9 @@ func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, er
 		CreatedAt:  time.Unix(now, 0),
 		UpdatedAt:  time.Unix(now, 0),
 	}
-	_, err := s.db.Exec(`INSERT INTO project_envs(id,project_id,env_id,name,ssh_cred_id,git_cred_id,git_url,git_ref,sync_mode,remote_path,script,work_dir,last_status,deploy_count,created_at,updated_at)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		pe.ID, pe.ProjectID, pe.EnvID, pe.Name, pe.SSHCredID, pe.GitCredID, pe.GitURL, pe.GitRef, pe.SyncMode, pe.RemotePath, pe.Script, pe.WorkDir, "", 0, now, now)
+	_, err := s.db.Exec(`INSERT INTO project_envs(id,project_id,env_id,name,ssh_cred_id,ssh_cred_ids,git_cred_id,git_url,git_ref,sync_mode,remote_path,script,work_dir,last_status,deploy_count,created_at,updated_at)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		pe.ID, pe.ProjectID, pe.EnvID, pe.Name, pe.SSHCredID, sshCredIDsJSON, pe.GitCredID, pe.GitURL, pe.GitRef, pe.SyncMode, pe.RemotePath, pe.Script, pe.WorkDir, "", 0, now, now)
 	return pe, err
 }
 

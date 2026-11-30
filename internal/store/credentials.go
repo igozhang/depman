@@ -128,8 +128,8 @@ func (s *Store) validateAuthCred(selfID, authID, typ, envID string) error {
 	if auth.AuthCredID != "" {
 		return fmtError("认证凭据不能再引用其它凭据")
 	}
-	if auth.EnvID != "" && auth.EnvID != envID {
-		return fmtError("只能引用公共凭据或同环境凭据")
+	if auth.EnvID != "" {
+		return fmtError("只能引用公共凭据")
 	}
 	return nil
 }
@@ -143,16 +143,21 @@ func (s *Store) CreateCredential(in model.CredentialInput) (model.Credential, er
 	if name == "" {
 		return model.Credential{}, fmtError("名称不能为空")
 	}
-	if host == "" {
-		return model.Credential{}, fmtError("主机/地址不能为空")
-	}
 	switch typ {
 	case "git", "harbor", "ssh", "api":
 	default:
 		return model.Credential{}, fmtError("类型须为 git/harbor/ssh/api")
 	}
-	if in.Port < 0 {
+	// 公共 SSH 仅作认证池，主机可空；其它类型仍须主机。
+	if host == "" && !(typ == "ssh" && envID == "") {
+		return model.Credential{}, fmtError("主机/地址不能为空")
+	}
+	port := in.Port
+	if port < 0 {
 		return model.Credential{}, fmtError("端口不能为负数")
+	}
+	if typ == "ssh" && port <= 0 {
+		port = 22
 	}
 	if envID != "" {
 		if _, err := s.GetEnvironment(envID); err != nil {
@@ -176,7 +181,7 @@ func (s *Store) CreateCredential(in model.CredentialInput) (model.Credential, er
 		Name:       name,
 		Type:       typ,
 		Host:       host,
-		Port:       in.Port,
+		Port:       port,
 		Username:   strings.TrimSpace(in.Username),
 		SecretSet:  enc != "",
 		Extra:      strings.TrimSpace(in.Extra),
@@ -219,12 +224,15 @@ func (s *Store) UpdateCredential(id string, in model.CredentialInput) (model.Cre
 	cur.Type = newType
 	cur.EnvID = newEnvID
 	cur.Host = strings.TrimSpace(in.Host)
-	if cur.Host == "" {
+	if cur.Host == "" && !(cur.Type == "ssh" && cur.EnvID == "") {
 		return cur, fmtError("主机/地址不能为空")
 	}
 	cur.Port = in.Port
 	if cur.Port < 0 {
 		return cur, fmtError("端口不能为负数")
+	}
+	if cur.Type == "ssh" && cur.Port <= 0 {
+		cur.Port = 22
 	}
 	cur.Username = strings.TrimSpace(in.Username)
 	cur.Extra = strings.TrimSpace(in.Extra)
@@ -312,8 +320,8 @@ func (s *Store) ResolveAuth(id string) (model.Credential, string, error) {
 	if auth.AuthCredID != "" {
 		return c, "", fmtError("认证凭据配置无效（嵌套引用）")
 	}
-	if auth.EnvID != "" && auth.EnvID != c.EnvID {
-		return c, "", fmtError("认证凭据不属于公共池或同环境")
+	if auth.EnvID != "" {
+		return c, "", fmtError("认证凭据须为公共凭据")
 	}
 	out := c
 	if u := strings.TrimSpace(auth.Username); u != "" {
