@@ -296,6 +296,35 @@ input, select, textarea {
 }
 .btn-primary:hover { background: var(--accent-hover); }
 .btn-danger { color: var(--danger); border-color: #e0b4b0; }
+/* 表格操作：透明底、不挤占布局；文案在按钮内切换 */
+.btn-quiet {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+.btn-quiet:hover {
+  background: transparent;
+  border-color: var(--line);
+  color: var(--text);
+}
+.btn-quiet.btn-danger {
+  color: var(--danger);
+  border-color: transparent;
+}
+.btn-quiet.btn-danger:hover {
+  border-color: #e0b4b0;
+  background: transparent;
+}
+.btn-copy-toggle {
+  min-width: 3.6em;
+  justify-content: center;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.btn-copy-toggle.is-copied {
+  color: var(--ok);
+  border-color: transparent;
+}
 .btn-history-ok {
   background: var(--accent);
   border-color: var(--accent);
@@ -727,45 +756,40 @@ td.actions { margin-top: 0; white-space: nowrap; }
 }
 .log-copy-wrap .log-box {
   /* 右侧给复制按钮留空，避开滚动条槽 */
-  padding-right: calc(12px + var(--field-copy-scrollbar) + 3.5rem);
+  padding-right: calc(12px + var(--field-copy-scrollbar) + 2.75rem);
 }
 .log-copy-wrap .log-copy {
   position: absolute;
-  top: 8px;
-  right: calc(8px + var(--field-copy-scrollbar));
+  top: 6px;
+  right: calc(6px + var(--field-copy-scrollbar));
   display: none;
   margin: 0;
-  background: var(--panel);
-  border-color: var(--line);
-  color: var(--text);
+  min-width: 3.25em;
+  justify-content: center;
+  align-items: center;
+  padding: 2px 6px;
+  font-size: 11px;
+  line-height: 1.2;
+  font-family: var(--font);
+  color: #9aab9a;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
   z-index: 1;
 }
 .log-copy-wrap:hover .log-copy,
-.log-copy-wrap:focus-within .log-copy {
+.log-copy-wrap:focus-within .log-copy,
+.log-copy-wrap .log-copy.is-copied {
   display: inline-flex;
-  align-items: center;
 }
-/* 已复制：与复制按钮同位置，不依赖 hover，避免移开鼠标后提示错位/消失 */
-.log-copy-flash {
-  position: absolute;
-  top: 8px;
-  right: calc(8px + var(--field-copy-scrollbar));
-  display: inline-flex;
-  align-items: center;
-  min-height: calc(var(--ctrl-pad-y) * 2 + var(--ctrl-font-sm) * var(--ctrl-line));
-  padding: var(--ctrl-pad-y) var(--ctrl-pad-x);
-  font-size: var(--ctrl-font-sm);
-  line-height: var(--ctrl-line);
+.log-copy-wrap .log-copy:hover {
+  color: #d2ddd2;
+  border-color: rgba(168, 184, 168, 0.28);
+  background: transparent;
+}
+.log-copy-wrap .log-copy.is-copied {
   color: #9fdfb0;
-  background: rgba(30, 42, 30, 0.92);
-  border: 1px solid #3d5a45;
-  border-radius: 6px;
-  pointer-events: none;
-  z-index: 1;
-  white-space: nowrap;
-}
-.copy-flash {
-  font-size: 12px;
-  color: var(--ok);
-  white-space: nowrap;
+  border-color: transparent;
+  background: transparent;
 }

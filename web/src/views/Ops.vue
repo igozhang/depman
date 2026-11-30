@@ -218,9 +218,13 @@ onUnmounted(() => {
               <td><code>{{ k.keyHint }}</code></td>
               <td>{{ new Date(k.expiresAt).toLocaleString('zh-CN', { hour12: false }) }}</td>
               <td class="actions">
-                <button type="button" class="btn btn-sm" @click="copyScoped(k.id)">复制</button>
-                <span v-if="copiedScopedId === k.id" class="copy-flash">已复制</span>
-                <button type="button" class="btn btn-sm btn-danger" @click="removeScoped(k.id)">撤销</button>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-quiet btn-copy-toggle"
+                  :class="{ 'is-copied': copiedScopedId === k.id }"
+                  @click="copyScoped(k.id)"
+                >{{ copiedScopedId === k.id ? '已复制' : '复制' }}</button>
+                <button type="button" class="btn btn-sm btn-quiet btn-danger" @click="removeScoped(k.id)">撤销</button>
               </td>
             </tr>
             <tr v-if="!scoped.length">

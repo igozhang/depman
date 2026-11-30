@@ -492,13 +492,13 @@ onUnmounted(() => {
       </div>
       <div class="log-copy-wrap">
         <div class="log-box">{{ jobLog.logTail || jobLog.error || '（等待输出…）' }}</div>
-        <span v-if="copiedLogKey === 'live'" class="log-copy-flash">已复制</span>
         <button
-          v-else-if="logTextOf(jobLog)"
+          v-if="logTextOf(jobLog)"
           type="button"
-          class="btn btn-sm log-copy"
+          class="log-copy"
+          :class="{ 'is-copied': copiedLogKey === 'live' }"
           @click="copyLog('live', logTextOf(jobLog))"
-        >复制</button>
+        >{{ copiedLogKey === 'live' ? '已复制' : '复制' }}</button>
       </div>
     </div>
 
@@ -536,13 +536,13 @@ onUnmounted(() => {
             </div>
             <div v-if="historyExpanded === j.id" class="log-copy-wrap">
               <div class="log-box">{{ j.logTail || j.error || '（无输出）' }}</div>
-              <span v-if="copiedLogKey === j.id" class="log-copy-flash">已复制</span>
               <button
-                v-else-if="logTextOf(j)"
+                v-if="logTextOf(j)"
                 type="button"
-                class="btn btn-sm log-copy"
+                class="log-copy"
+                :class="{ 'is-copied': copiedLogKey === j.id }"
                 @click.stop="copyLog(j.id, logTextOf(j))"
-              >复制</button>
+              >{{ copiedLogKey === j.id ? '已复制' : '复制' }}</button>
             </div>
           </div>
         </div>
