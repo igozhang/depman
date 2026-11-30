@@ -116,6 +116,22 @@ function taskTitle(pe) {
   return pe?.name || envName(pe?.envId) || '发布任务'
 }
 
+function padDeployCount(n) {
+  return String(Math.max(0, Number(n) || 0)).padStart(4, '0')
+}
+
+const jobLogPe = computed(() => {
+  const peId = jobLog.value?.projectEnvId
+  if (!peId) return null
+  return bindings.value.find((p) => p.id === peId) || null
+})
+
+const jobLogHeading = computed(() => {
+  const pe = jobLogPe.value
+  const title = pe ? taskTitle(pe) : '发布任务'
+  return `${title} · ${padDeployCount(pe?.deployCount)}`
+})
+
 function openBind(pe) {
   if (pe) {
     editingPeId.value = pe.id
@@ -390,7 +406,8 @@ onUnmounted(() => window.clearInterval(pollTimer))
 
     <div v-if="jobLog" class="panel" style="margin-top:1rem">
       <div class="toolbar toolbar-start">
-        <strong>发布记录 · {{ statusLabel(jobLog.status) }}</strong>
+        <strong>{{ jobLogHeading }}</strong>
+        <span class="status-pill" :class="statusClass(jobLog.status)">{{ statusLabel(jobLog.status) }}</span>
         <span class="muted">{{ jobLog.id }}</span>
       </div>
       <div class="log-box">{{ jobLog.logTail || jobLog.error || '（等待输出…）' }}</div>
@@ -483,11 +500,9 @@ onUnmounted(() => window.clearInterval(pollTimer))
                 {{ c.envId ? '[环境] ' : '[公共] ' }}{{ c.name }} · {{ c.host }}
               </option>
             </select>
-            <p class="muted" style="margin:0.35rem 0 0;font-size:0.85rem">
-              认证可选公共 Git 账号；仓库地址在上方单独填写。
-            </p>
           </div>
-          <div class="form-grid">
+          <p class="muted form-hint">认证可选公共 Git 账号；仓库地址在上方单独填写。</p>
+          <div class="form-grid form-grid-controls">
             <div class="form-row">
               <label>分支 / Tag</label>
               <input v-model="bindForm.gitRef" placeholder="master" />
@@ -495,11 +510,9 @@ onUnmounted(() => window.clearInterval(pollTimer))
             <div class="form-row">
               <label>远端路径</label>
               <input v-model="bindForm.remotePath" placeholder="留空 → /tmp/depman-YYYYMMDDHHMM" />
-              <p class="muted" style="margin:0.35rem 0 0;font-size:0.85rem">
-                可填绝对路径如 /tmp/pys；留空则每次发布使用 /tmp/depman-时间戳。
-              </p>
             </div>
           </div>
+          <p class="muted form-hint">远端路径可填 /tmp/pys；留空则每次发布使用 /tmp/depman-时间戳。</p>
         </template>
         <div class="form-row">
           <label>工作目录</label>
