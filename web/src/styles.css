@@ -452,6 +452,22 @@ input:disabled, select:disabled, textarea:disabled {
 .ops-msg { min-height: 1.25em; font-size: 13px; }
 .ops-msg.is-ok { color: var(--ok); }
 .ops-msg.is-err { color: var(--danger); }
+.panel-issue .issue-meta {
+  grid-template-columns: minmax(10rem, 1fr) 6.5rem;
+  align-items: start;
+  max-width: 26rem;
+  margin-bottom: 0.15rem;
+}
+.panel-issue .issue-meta .form-row {
+  margin-bottom: 0;
+}
+.panel-issue .issue-ttl-input {
+  width: 100%;
+  max-width: 6.5rem;
+}
+.panel-issue .form-hint {
+  margin: 0.35rem 0 0.85rem;
+}
 .scope-tree {
   display: flex;
   flex-direction: column;
@@ -489,6 +505,20 @@ input:disabled, select:disabled, textarea:disabled {
   flex-direction: column;
   gap: 4px;
   margin: 4px 0 0 1.35rem;
+}
+.scope-empty {
+  margin: 0.2rem 0 0 1.4rem;
+}
+.issued-plain {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 0.75rem;
+  flex-wrap: wrap;
+}
+.issued-plain code {
+  font-family: var(--mono);
+  letter-spacing: 0.06em;
 }
 .notice { margin: 0 0 0.5rem; }
 .ops-ok { color: var(--ok); }

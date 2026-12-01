@@ -21,6 +21,8 @@ function emptyIssueForm() {
 
 const issue = ref(emptyIssueForm())
 const issuedPlain = ref('')
+const issueBusy = ref(false)
+const issueErr = ref('')
 /** @type {import('vue').Ref<string>} */
 const copiedScopedId = ref('')
 let copiedScopedTimer = 0
@@ -53,7 +55,8 @@ const tasksByProject = computed(() => {
 })
 
 function tasksOf(projectId) {
-  return tasksByProject.value[projectId] || []
+  const list = tasksByProject.value[projectId] || []
+  return list.slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'zh'))
 }
 
 function taskTitle(t) {
@@ -82,6 +85,7 @@ function toggleProject(projectId, checked) {
     for (const t of list) ids.delete(t.id)
   }
   issue.value.projectEnvIds = [...ids]
+  if (ids.size) issueErr.value = ''
 }
 
 function toggleTask(taskId, checked) {
@@ -89,6 +93,7 @@ function toggleTask(taskId, checked) {
   if (checked) ids.add(taskId)
   else ids.delete(taskId)
   issue.value.projectEnvIds = [...ids]
+  if (ids.size) issueErr.value = ''
 }
 
 function onProjectChange(projectId, e) {
@@ -120,6 +125,8 @@ function onLogout() {
   tasks.value = []
   issue.value = emptyIssueForm()
   issuedPlain.value = ''
+  issueErr.value = ''
+  issueBusy.value = false
   msg.value = ''
   msgOk.value = null
 }
@@ -151,19 +158,19 @@ async function loadScoped() {
 }
 
 async function createScoped() {
+  if (issueBusy.value) return
   issuedPlain.value = ''
-  msg.value = ''
-  msgOk.value = null
+  issueErr.value = ''
   if (!issue.value.projectEnvIds.length) {
-    msg.value = '请至少选择一个发布任务'
-    msgOk.value = false
+    issueErr.value = '请至少选择一个发布任务'
     return
   }
   const ttlHours = normalizeIssueTTL(issue.value.ttlHours)
   issue.value.ttlHours = ttlHours
+  issueBusy.value = true
   try {
     const k = await writeApi.createScopedKey({
-      label: issue.value.label,
+      label: String(issue.value.label || '').trim(),
       ttlHours,
       projectEnvIds: [...issue.value.projectEnvIds]
     })
@@ -172,8 +179,9 @@ async function createScoped() {
     issue.value.projectEnvIds = []
     await loadScoped()
   } catch (e) {
-    msg.value = e?.message || '签发失败'
-    msgOk.value = false
+    issueErr.value = e?.message || '签发失败'
+  } finally {
+    issueBusy.value = false
   }
 }
 
@@ -209,8 +217,20 @@ function scopeSummary(k) {
   if (n > 0) return `${n} 个任务`
   const np = Array.isArray(k?.projectIds) ? k.projectIds.length : 0
   const ne = Array.isArray(k?.envIds) ? k.envIds.length : 0
-  if (np || ne) return `旧范围 · 项目 ${np} / 环境 ${ne}`
+  if (np && ne) return `旧范围 · ${np} 项目 / ${ne} 环境`
+  if (np) return `旧范围 · ${np} 项目`
+  if (ne) return `旧范围 · ${ne} 环境`
   return '—'
+}
+
+async function copyIssuedPlain() {
+  const plain = String(issuedPlain.value || '').trim()
+  if (!plain) return
+  try {
+    await copyText(plain)
+  } catch {
+    /* silent */
+  }
 }
 
 watch(isSuper, (v) => {
@@ -254,22 +274,23 @@ onUnmounted(() => {
         <p v-if="msg" class="ops-msg" :class="{ 'is-ok': msgOk === true, 'is-err': msgOk === false }">{{ msg }}</p>
       </div>
 
-      <div v-if="isSuper" class="panel">
+      <div v-if="isSuper" class="panel panel-issue">
         <div class="toolbar">
           <div>
             <h2 style="margin:0;font-size:1.05rem">签发项目管理 key</h2>
             <p class="muted" style="margin:0.25rem 0 0">按项目勾选发布任务；选中项目默认全选其下任务，可再取消部分。</p>
           </div>
         </div>
-        <div class="form-grid">
+        <div class="form-grid form-grid-controls issue-meta">
           <div class="form-row">
             <label>标签</label>
-            <input v-model="issue.label" />
+            <input v-model="issue.label" placeholder="可选，默认「项目管理」" />
           </div>
           <div class="form-row">
             <label>有效小时</label>
             <input
               v-model.number="issue.ttlHours"
+              class="issue-ttl-input"
               type="number"
               :min="1"
               :max="SCOPED_TTL_MAX"
@@ -277,9 +298,9 @@ onUnmounted(() => {
               @change="issue.ttlHours = normalizeIssueTTL(issue.ttlHours)"
               @blur="issue.ttlHours = normalizeIssueTTL(issue.ttlHours)"
             />
-            <p class="muted form-hint">默认 {{ SCOPED_TTL_DEFAULT }} 小时（未改则用默认）；最长 {{ SCOPED_TTL_MAX }}（7 天）。</p>
           </div>
         </div>
+        <p class="muted form-hint">默认 {{ SCOPED_TTL_DEFAULT }} 小时；可改，最长 {{ SCOPED_TTL_MAX }}（7 天）。</p>
         <div class="form-row">
           <label>项目 / 任务（可多选）</label>
           <div v-if="!projects.length" class="muted">暂无项目</div>
@@ -306,17 +327,21 @@ onUnmounted(() => {
                   <span>{{ taskTitle(t) }}</span>
                 </label>
               </div>
-              <p v-else class="muted form-hint" style="margin-left:1.4rem">该项目暂无发布任务</p>
+              <p v-else class="muted form-hint scope-empty">该项目暂无发布任务</p>
             </div>
           </div>
           <p class="muted form-hint">已选 {{ issue.projectEnvIds.length }} 个任务</p>
         </div>
-        <div class="actions">
-          <button type="button" class="btn btn-primary" @click="createScoped">签发</button>
+        <p v-if="issueErr" class="ops-msg is-err">{{ issueErr }}</p>
+        <div class="actions" style="margin-top:0.5rem">
+          <button type="button" class="btn btn-primary" :disabled="issueBusy" @click="createScoped">
+            {{ issueBusy ? '签发中…' : '签发' }}
+          </button>
         </div>
-        <p v-if="issuedPlain" class="notice ops-ok">
+        <div v-if="issuedPlain" class="issued-plain">
           <code>{{ issuedPlain }}</code>
-        </p>
+          <button type="button" class="btn btn-sm" @click="copyIssuedPlain">复制</button>
+        </div>
 
         <table class="data" style="margin-top:1rem">
           <thead>
