@@ -177,11 +177,33 @@ func (r *Runner) run(jobID string) {
 				return
 			}
 			appendLog(fmt.Sprintf("[depman] upload ok (%d files) → %s", n, remotePath))
+
+			if owner := strings.TrimSpace(pe.RemoteOwner); owner != "" {
+				chownScript := buildRemoteChownScript(owner, remotePath)
+				appendLog(fmt.Sprintf("[depman] chown %s → %s (root 直接执行；非 root 用 sudo -n)", owner, remotePath))
+				res, err := sshCli.Run(ctx, "", chownScript, 2*time.Minute)
+				logBuf.WriteString(res.Output)
+				if !strings.HasSuffix(res.Output, "\n") && res.Output != "" {
+					logBuf.WriteByte('\n')
+				}
+				_ = r.Store.UpdateDeployJob(jobID, "running", logBuf.String(), "", &start, nil)
+				if err != nil {
+					_ = r.fail(jobID, pe.ID, logBuf.String(), fmt.Sprintf(
+						"修改属主失败 (%s): %s（SSH 须为 root，或该用户已配置免密 sudo）",
+						cred.Host, err.Error(),
+					))
+					return
+				}
+			}
 		}
 
 		if strings.TrimSpace(pe.Script) != "" {
-			appendLog(fmt.Sprintf("[depman] workDir=%q\n[depman] script:\n%s\n----------", pe.WorkDir, pe.Script))
-			res, err := sshCli.Run(ctx, pe.WorkDir, pe.Script, 15*time.Minute)
+			script := pe.Script
+			if syncMode == model.SyncModeUpload {
+				script = wrapScriptWithGitdir(remotePath, pe.Script)
+			}
+			appendLog(fmt.Sprintf("[depman] workDir=%q\n[depman] script:\n%s\n----------", pe.WorkDir, script))
+			res, err := sshCli.Run(ctx, pe.WorkDir, script, 15*time.Minute)
 			logBuf.WriteString(res.Output)
 			if !strings.HasSuffix(res.Output, "\n") && res.Output != "" {
 				logBuf.WriteByte('\n')
@@ -266,4 +288,22 @@ func (r *Runner) Enqueue(pe model.ProjectEnv, createdBy string) (model.DeployJob
 // defaultRemotePath is used when sync upload leaves RemotePath empty.
 func defaultRemotePath(now time.Time) string {
 	return "/tmp/depman-" + now.Format("200601021504")
+}
+
+// wrapScriptWithGitdir exports gitdir so publish scripts can use $gitdir.
+func wrapScriptWithGitdir(remotePath, script string) string {
+	return "export gitdir=" + shellSingleQuote(remotePath) + "\n" + script
+}
+
+// buildRemoteChownScript changes ownership after SFTP upload.
+// Root runs chown directly; otherwise sudo -n (non-interactive, avoids TTY password hang).
+func buildRemoteChownScript(owner, remotePath string) string {
+	o := shellSingleQuote(owner)
+	p := shellSingleQuote(remotePath)
+	return "if [ \"$(id -u)\" -eq 0 ]; then chown -R -- " + o + " " + p +
+		"; else sudo -n chown -R -- " + o + " " + p + "; fi"
+}
+
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

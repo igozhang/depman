@@ -377,9 +377,12 @@ input:disabled, select:disabled, textarea:disabled {
   margin-bottom: 0;
 }
 .form-hint {
-  margin: 0.25rem 0 0;
+  margin: 0.2rem 0 0.7rem;
   font-size: 0.8rem;
   line-height: 1.35;
+}
+.form-row > .form-hint:last-child {
+  margin-bottom: 0;
 }
 .drawer-tip {
   margin: 0 0 0.75rem;
@@ -823,7 +826,7 @@ td.actions .btn-sm {
   position: fixed;
   top: 0;
   right: 0;
-  width: min(420px, 100%);
+  width: min(520px, 100%);
   height: 100%;
   background: var(--bg);
   z-index: 41;
@@ -835,10 +838,19 @@ td.actions .btn-sm {
 .drawer.drawer-auth {
   width: min(360px, 100%);
 }
+.drawer.drawer-edit,
 .drawer.drawer-history {
-  width: min(560px, 100%);
+  width: min(600px, 100%);
   padding-left: 20px;
   resize: none;
+}
+.drawer.drawer-edit .script-textarea {
+  resize: none; /* 高度随行数自动扩展，避免与手动拉伸冲突 */
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre;
+  overflow-x: auto;
 }
 .drawer-resize {
   position: absolute;

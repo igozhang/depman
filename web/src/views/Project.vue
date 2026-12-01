@@ -29,6 +29,8 @@ const historyBusy = ref(false)
 const historyExpanded = ref('')
 const historyWidth = ref(560)
 const historyDragging = ref(false)
+const bindWidth = ref(600)
+const bindDragging = ref(false)
 /** @type {import('vue').Ref<string>} */
 const copiedLogKey = ref('')
 let copiedLogTimer = 0
@@ -45,10 +47,17 @@ function emptyBindForm() {
     gitRef: 'master',
     syncMode: 'none',
     remotePath: '',
+    remoteOwner: '',
     script: '',
     workDir: ''
   }
 }
+
+/** 发布脚本随行数增高，最少 6 行、最多 30 行 */
+const scriptRows = computed(() => {
+  const n = String(bindForm.value.script || '').split('\n').length
+  return Math.min(30, Math.max(6, n))
+})
 
 /** 发布目标：优先该环境 SSH 主机；兼容仍带主机的公共 SSH */
 const bindEnvSshHosts = computed(() => {
@@ -210,6 +219,7 @@ function openBind(pe) {
       gitRef: pe.gitRef || 'master',
       syncMode: pe.syncMode || 'none',
       remotePath: pe.remotePath || '',
+      remoteOwner: pe.remoteOwner || '',
       script: pe.script || '',
       workDir: pe.workDir || ''
     }
@@ -251,7 +261,8 @@ function taskSummary(pe) {
   if (n > 0) lines.push(n === 1 ? '1 台主机' : `${n} 台主机`)
   if (pe.syncMode === 'upload') {
     lines.push(`${pe.gitUrl || '（未填仓库）'} @ ${pe.gitRef || 'master'}`)
-    lines.push(`→ ${pe.remotePath || '（未填远端）'}`)
+    const owner = pe.remoteOwner ? ` (${pe.remoteOwner})` : ''
+    lines.push(`→ ${pe.remotePath || '（未填远端）'}${owner}`)
   }
   if (pe.workDir) lines.push(`dir: ${pe.workDir}`)
   if (pe.script) lines.push(pe.script)
@@ -294,6 +305,11 @@ async function saveBind() {
       err.value = '远端路径须为绝对路径（以 / 开头），或留空使用默认 /tmp/depman-时间'
       return
     }
+    const remoteOwner = String(bindForm.value.remoteOwner || '').trim()
+    if (remoteOwner && !/^[A-Za-z0-9_.][A-Za-z0-9_.-]*(:[A-Za-z0-9_.][A-Za-z0-9_.-]*)?$/.test(remoteOwner)) {
+      err.value = '远端属主格式须为 user、uid、user:group 或 uid:gid'
+      return
+    }
   } else if (!String(bindForm.value.script || '').trim()) {
     err.value = '请填写发布脚本（或改用 Git 上传同步）'
     return
@@ -309,7 +325,8 @@ async function saveBind() {
       gitUrl: upload ? bindForm.value.gitUrl : '',
       gitRef: upload ? bindForm.value.gitRef || 'master' : '',
       syncMode: upload ? 'upload' : 'none',
-      remotePath: upload ? bindForm.value.remotePath : '',
+      remotePath: upload ? String(bindForm.value.remotePath || '').trim() : '',
+      remoteOwner: upload ? String(bindForm.value.remoteOwner || '').trim() : '',
       script: bindForm.value.script,
       workDir: bindForm.value.workDir
     }
@@ -406,22 +423,29 @@ async function copyLog(key, text) {
   }
 }
 
-function onHistoryResizeStart(e) {
+function startDrawerResize(e, widthRef, draggingRef, minW = 420, maxW = 960) {
   e.preventDefault()
-  historyDragging.value = true
+  draggingRef.value = true
   const startX = e.clientX
-  const startW = historyWidth.value
+  const startW = widthRef.value
   const onMove = (ev) => {
-    const next = Math.min(900, Math.max(360, startW + (startX - ev.clientX)))
-    historyWidth.value = next
+    widthRef.value = Math.min(maxW, Math.max(minW, startW + (startX - ev.clientX)))
   }
   const onUp = () => {
-    historyDragging.value = false
+    draggingRef.value = false
     window.removeEventListener('mousemove', onMove)
     window.removeEventListener('mouseup', onUp)
   }
   window.addEventListener('mousemove', onMove)
   window.addEventListener('mouseup', onUp)
+}
+
+function onHistoryResizeStart(e) {
+  startDrawerResize(e, historyWidth, historyDragging, 360, 900)
+}
+
+function onBindResizeStart(e) {
+  startDrawerResize(e, bindWidth, bindDragging, 420, 960)
 }
 
 let pollTimer = 0
@@ -598,7 +622,16 @@ onUnmounted(() => {
     </div>
 
     <div v-if="showBind" class="drawer-mask" @click.self="showBind = false">
-      <div class="drawer">
+      <div
+        class="drawer drawer-edit"
+        :style="{ width: `min(${bindWidth}px, 100%)` }"
+      >
+        <div
+          class="drawer-resize"
+          :class="{ 'is-dragging': bindDragging }"
+          title="拖动调整宽度"
+          @mousedown="onBindResizeStart"
+        />
         <div class="drawer-head">
           <h2 style="margin:0;font-size:1.1rem">{{ editingPeId ? '编辑发布任务' : '添加发布任务' }}</h2>
           <button type="button" class="btn btn-sm" @click="showBind = false">关闭</button>
@@ -669,10 +702,18 @@ onUnmounted(() => {
             </div>
             <div class="form-row">
               <label>远端路径</label>
-              <input v-model="bindForm.remotePath" placeholder="留空 → /tmp/depman-YYYYMMDDHHMM" />
+              <input v-model="bindForm.remotePath" placeholder="留空 → /tmp/depman-时间戳" />
             </div>
           </div>
-          <p class="muted form-hint">远端路径可填 /tmp/pys；留空则每次发布使用 /tmp/depman-时间戳。</p>
+          <p class="muted form-hint">可填 /tmp/pys；留空则每次发布使用 /tmp/depman-时间戳。</p>
+          <div class="form-row">
+            <label>远端用户 / 属组</label>
+            <input
+              v-model="bindForm.remoteOwner"
+              placeholder="留空不改属主；如 www-data、1000 或 1000:1000"
+            />
+          </div>
+          <p class="muted form-hint">上传后 chown；SSH 须为 root，或该用户已配置免密 sudo。</p>
         </template>
         <div class="form-row">
           <label>工作目录</label>
@@ -685,9 +726,11 @@ onUnmounted(() => {
           <label>发布脚本{{ syncUpload ? '（可选）' : '' }}</label>
           <textarea
             v-model="bindForm.script"
-            rows="6"
+            class="script-textarea"
+            :rows="scriptRows"
             :placeholder="syncUpload ? '同步完成后在远端执行；可留空' : 'bash 命令'"
           />
+          <p v-if="syncUpload" class="muted form-hint">同步后会导出 gitdir，脚本中可写 cd "$gitdir" 等引用远端路径。</p>
         </div>
         <div class="actions">
           <button type="button" class="btn btn-primary" :disabled="busy" @click="saveBind">保存</button>

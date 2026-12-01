@@ -96,6 +96,29 @@ func TestUpsertProjectEnvSyncUpload(t *testing.T) {
 	if pe2.RemotePath != "" {
 		t.Fatalf("expected empty remotePath for default, got %q", pe2.RemotePath)
 	}
+
+	pe3, err := st.UpsertProjectEnv(model.ProjectEnvInput{
+		ProjectID: p.ID, EnvID: env.ID, Name: "with-owner",
+		SSHCredIDs: []string{ssh.ID}, SyncMode: model.SyncModeUpload,
+		GitCredID: git.ID, GitURL: "http://gitlab.example/group/app.git",
+		RemotePath: "/tmp/pys", RemoteOwner: "www-data:1000",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pe3.RemoteOwner != "www-data:1000" {
+		t.Fatalf("remoteOwner=%q", pe3.RemoteOwner)
+	}
+
+	_, err = st.UpsertProjectEnv(model.ProjectEnvInput{
+		ProjectID: p.ID, EnvID: env.ID, Name: "bad-owner",
+		SSHCredIDs: []string{ssh.ID}, SyncMode: model.SyncModeUpload,
+		GitCredID: git.ID, GitURL: "http://gitlab.example/group/app.git",
+		RemotePath: "/tmp/pys", RemoteOwner: "bad owner!",
+	})
+	if err == nil {
+		t.Fatal("expected reject invalid remote owner")
+	}
 }
 
 func TestUpsertProjectEnvMultiSSH(t *testing.T) {

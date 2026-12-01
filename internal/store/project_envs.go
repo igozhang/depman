@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -12,7 +13,10 @@ import (
 	"depman/internal/model"
 )
 
-const projectEnvSelect = `SELECT id, project_id, env_id, name, ssh_cred_id, ssh_cred_ids, git_cred_id, git_url, git_ref, sync_mode, remote_path, script, work_dir, last_status, last_deploy_at, deploy_count, created_at, updated_at FROM project_envs`
+const projectEnvSelect = `SELECT id, project_id, env_id, name, ssh_cred_id, ssh_cred_ids, git_cred_id, git_url, git_ref, sync_mode, remote_path, remote_owner, script, work_dir, last_status, last_deploy_at, deploy_count, created_at, updated_at FROM project_envs`
+
+// remoteOwnerRe: user / uid / user:group / uid:gid（用户名或数字 ID）
+var remoteOwnerRe = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_.-]*(:[A-Za-z0-9_.][A-Za-z0-9_.-]*)?$`)
 
 func (s *Store) ListProjectEnvs(projectID string) ([]model.ProjectEnv, error) {
 	q := projectEnvSelect
@@ -54,7 +58,7 @@ func scanProjectEnv(row scanner) (model.ProjectEnv, error) {
 	var sshIDsRaw string
 	err := row.Scan(
 		&pe.ID, &pe.ProjectID, &pe.EnvID, &pe.Name,
-		&pe.SSHCredID, &sshIDsRaw, &pe.GitCredID, &pe.GitURL, &pe.GitRef, &pe.SyncMode, &pe.RemotePath,
+		&pe.SSHCredID, &sshIDsRaw, &pe.GitCredID, &pe.GitURL, &pe.GitRef, &pe.SyncMode, &pe.RemotePath, &pe.RemoteOwner,
 		&pe.Script, &pe.WorkDir, &pe.LastStatus, &lastDeploy, &pe.DeployCount, &cAt, &uAt,
 	)
 	if err != nil {
@@ -158,6 +162,7 @@ func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, er
 	gitURL := strings.TrimSpace(in.GitURL)
 	gitRef := strings.TrimSpace(in.GitRef)
 	remotePath := strings.TrimSpace(in.RemotePath)
+	remoteOwner := strings.TrimSpace(in.RemoteOwner)
 	script := strings.TrimSpace(in.Script)
 	sshCredIDs := mergeSSHCredInput(in.SSHCredIDs, in.SSHCredID)
 	sshCredID := ""
@@ -202,6 +207,9 @@ func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, er
 		if remotePath != "" && !strings.HasPrefix(remotePath, "/") {
 			return model.ProjectEnv{}, fmtError("远端路径须为绝对路径（以 / 开头），或留空使用默认")
 		}
+		if remoteOwner != "" && !remoteOwnerRe.MatchString(remoteOwner) {
+			return model.ProjectEnv{}, fmtError("远端属主格式须为 user、uid、user:group 或 uid:gid")
+		}
 		if gitRef == "" {
 			gitRef = "master"
 		}
@@ -210,6 +218,7 @@ func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, er
 		gitURL = ""
 		gitRef = ""
 		remotePath = ""
+		remoteOwner = ""
 		if script == "" {
 			return model.ProjectEnv{}, fmtError("发布脚本不能为空（或改用 Git 上传同步）")
 		}
@@ -242,33 +251,34 @@ func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, er
 		if cur.ProjectID != in.ProjectID {
 			return cur, fmtError("不能更换所属项目")
 		}
-		_, err = s.db.Exec(`UPDATE project_envs SET env_id=?, name=?, ssh_cred_id=?, ssh_cred_ids=?, git_cred_id=?, git_url=?, git_ref=?, sync_mode=?, remote_path=?, script=?, work_dir=?, updated_at=? WHERE id=?`,
-			in.EnvID, name, sshCredID, sshCredIDsJSON, gitCredID, gitURL, gitRef, syncMode, remotePath, script, workDir, now, id)
+		_, err = s.db.Exec(`UPDATE project_envs SET env_id=?, name=?, ssh_cred_id=?, ssh_cred_ids=?, git_cred_id=?, git_url=?, git_ref=?, sync_mode=?, remote_path=?, remote_owner=?, script=?, work_dir=?, updated_at=? WHERE id=?`,
+			in.EnvID, name, sshCredID, sshCredIDsJSON, gitCredID, gitURL, gitRef, syncMode, remotePath, remoteOwner, script, workDir, now, id)
 		if err != nil {
 			return cur, err
 		}
 		return s.GetProjectEnv(id)
 	}
 	pe := model.ProjectEnv{
-		ID:         uuid.NewString(),
-		ProjectID:  in.ProjectID,
-		EnvID:      in.EnvID,
-		Name:       name,
-		SSHCredID:  sshCredID,
-		SSHCredIDs: sshCredIDs,
-		GitCredID:  gitCredID,
-		GitURL:     gitURL,
-		GitRef:     gitRef,
-		SyncMode:   syncMode,
-		RemotePath: remotePath,
-		Script:     script,
-		WorkDir:    workDir,
-		CreatedAt:  time.Unix(now, 0),
-		UpdatedAt:  time.Unix(now, 0),
+		ID:          uuid.NewString(),
+		ProjectID:   in.ProjectID,
+		EnvID:       in.EnvID,
+		Name:        name,
+		SSHCredID:   sshCredID,
+		SSHCredIDs:  sshCredIDs,
+		GitCredID:   gitCredID,
+		GitURL:      gitURL,
+		GitRef:      gitRef,
+		SyncMode:    syncMode,
+		RemotePath:  remotePath,
+		RemoteOwner: remoteOwner,
+		Script:      script,
+		WorkDir:     workDir,
+		CreatedAt:   time.Unix(now, 0),
+		UpdatedAt:   time.Unix(now, 0),
 	}
-	_, err := s.db.Exec(`INSERT INTO project_envs(id,project_id,env_id,name,ssh_cred_id,ssh_cred_ids,git_cred_id,git_url,git_ref,sync_mode,remote_path,script,work_dir,last_status,deploy_count,created_at,updated_at)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		pe.ID, pe.ProjectID, pe.EnvID, pe.Name, pe.SSHCredID, sshCredIDsJSON, pe.GitCredID, pe.GitURL, pe.GitRef, pe.SyncMode, pe.RemotePath, pe.Script, pe.WorkDir, "", 0, now, now)
+	_, err := s.db.Exec(`INSERT INTO project_envs(id,project_id,env_id,name,ssh_cred_id,ssh_cred_ids,git_cred_id,git_url,git_ref,sync_mode,remote_path,remote_owner,script,work_dir,last_status,deploy_count,created_at,updated_at)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		pe.ID, pe.ProjectID, pe.EnvID, pe.Name, pe.SSHCredID, sshCredIDsJSON, pe.GitCredID, pe.GitURL, pe.GitRef, pe.SyncMode, pe.RemotePath, pe.RemoteOwner, pe.Script, pe.WorkDir, "", 0, now, now)
 	return pe, err
 }
 

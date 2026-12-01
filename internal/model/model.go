@@ -115,6 +115,7 @@ type ProjectEnv struct {
 	GitRef       string     `json:"gitRef,omitempty"`      // branch/tag; default master when syncing
 	SyncMode     string     `json:"syncMode,omitempty"`    // none | upload
 	RemotePath   string     `json:"remotePath,omitempty"`  // remote dir for upload sync
+	RemoteOwner  string     `json:"remoteOwner,omitempty"` // user[:group] or uid[:gid]; chown after upload
 	Script       string     `json:"script"`
 	WorkDir      string     `json:"workDir,omitempty"` // remote cd for script
 	LastStatus   string     `json:"lastStatus,omitempty"` // idle | running | ok | warn | failed
@@ -134,10 +135,11 @@ type ProjectEnvInput struct {
 	GitCredID  string   `json:"gitCredId"`
 	GitURL     string   `json:"gitUrl"`
 	GitRef     string   `json:"gitRef"`
-	SyncMode   string   `json:"syncMode"`
-	RemotePath string   `json:"remotePath"`
-	Script     string   `json:"script"`
-	WorkDir    string   `json:"workDir"`
+	SyncMode    string   `json:"syncMode"`
+	RemotePath  string   `json:"remotePath"`
+	RemoteOwner string   `json:"remoteOwner"`
+	Script      string   `json:"script"`
+	WorkDir     string   `json:"workDir"`
 }
 
 type ProjectCapsule struct {

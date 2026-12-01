@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS project_envs (
   git_ref TEXT NOT NULL DEFAULT '',
   sync_mode TEXT NOT NULL DEFAULT '',
   remote_path TEXT NOT NULL DEFAULT '',
+  remote_owner TEXT NOT NULL DEFAULT '',
   script TEXT NOT NULL DEFAULT '',
   work_dir TEXT NOT NULL DEFAULT '',
   last_status TEXT NOT NULL DEFAULT '',
@@ -170,6 +171,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_pe_created ON deploy_jobs(project_env_id, cr
 		{"git_ref", "TEXT NOT NULL DEFAULT ''"},
 		{"sync_mode", "TEXT NOT NULL DEFAULT ''"},
 		{"remote_path", "TEXT NOT NULL DEFAULT ''"},
+		{"remote_owner", "TEXT NOT NULL DEFAULT ''"},
 		{"ssh_cred_ids", "TEXT NOT NULL DEFAULT '[]'"},
 	} {
 		if err := s.ensureColumn("project_envs", col.name, col.decl); err != nil {
