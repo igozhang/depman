@@ -56,7 +56,7 @@ npm run dev   # Vite 代理 /api -> :8080
 1. 默认只读：可看项目胶囊与环境摘要
 2. `GET /api/v1/auth/igokey` 取得 **项目超管** 8 位字母密钥（约 1 小时；剩余 >15 分钟刷新复用）
 3. 「登录」页输入 key → 获得 token；写接口带 `X-Igo-Token`
-4. 超管可在登录页签发 **项目管理 key**（绑定 `projectIds` / `envIds`，默认 24h，最长 7 天）
+4. 超管可在登录页签发 **项目管理 key**（绑定发布任务；选项目默认全选其下任务；默认有效 1h，可改，最长 7 天）
 5. 页眉 slogan「practice makes perfect」双击可复制超管 key；双击「只读/可操作」可快速登录
 
 ## 发布语义（当前）

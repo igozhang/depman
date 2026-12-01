@@ -102,6 +102,7 @@ func NewRouter(d Deps) *gin.Engine {
 		readG.GET("/tags", rh.ListTags)
 		readG.GET("/credentials", rh.ListCredentials)
 		readG.GET("/host-resolves", rh.ListHostResolves)
+		readG.GET("/project-envs", rh.ListProjectEnvs)
 		readG.GET("/project-envs/:id/jobs", rh.ListProjectEnvJobs)
 		readG.GET("/jobs", rh.ListJobs)
 		readG.GET("/jobs/:id", rh.GetJob)

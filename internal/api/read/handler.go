@@ -2,6 +2,7 @@ package read
 
 import (
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -35,9 +36,40 @@ func (h *Handler) ListCapsules(c *gin.Context) {
 	if ok && info.Role == model.RoleManager {
 		filtered := items[:0]
 		for _, it := range items {
-			if auth.CanAccessProject(info, it.ID) {
-				filtered = append(filtered, it)
+			if !auth.CanAccessProject(info, it.ID) {
+				continue
 			}
+			// 任务级 key：胶囊统计只反映可见任务，避免展示无权任务的发布状态
+			if len(info.ProjectEnvIDs) > 0 {
+				pes, _ := h.Store.ListProjectEnvs(it.ID)
+				n := 0
+				var lastStatus, lastEnv string
+				var lastAt *time.Time
+				for _, pe := range pes {
+					if !auth.CanAccessProjectEnv(info, pe.ID, pe.ProjectID, pe.EnvID) {
+						continue
+					}
+					n++
+					if pe.LastDeployAt != nil && (lastAt == nil || pe.LastDeployAt.After(*lastAt)) {
+						t := *pe.LastDeployAt
+						lastAt = &t
+						lastStatus = pe.LastStatus
+						if env, err := h.Store.GetEnvironment(pe.EnvID); err == nil {
+							lastEnv = env.Name
+						} else {
+							lastEnv = ""
+						}
+					}
+				}
+				if n == 0 {
+					continue
+				}
+				it.EnvCount = n
+				it.LastStatus = lastStatus
+				it.LastDeployAt = lastAt
+				it.LastEnvName = lastEnv
+			}
+			filtered = append(filtered, it)
 		}
 		items = filtered
 	}
@@ -63,13 +95,33 @@ func (h *Handler) GetProject(c *gin.Context) {
 	if authed && info.Role == model.RoleManager {
 		filtered := pes[:0]
 		for _, pe := range pes {
-			if auth.CanAccessEnv(info, pe.EnvID) {
+			if auth.CanAccessProjectEnv(info, pe.ID, pe.ProjectID, pe.EnvID) {
 				filtered = append(filtered, pe)
 			}
 		}
 		pes = filtered
 	}
 	respond.OK(c, gin.H{"project": p, "envs": pes})
+}
+
+func (h *Handler) ListProjectEnvs(c *gin.Context) {
+	projectID := strings.TrimSpace(c.Query("projectId"))
+	items, err := h.Store.ListProjectEnvs(projectID)
+	if err != nil {
+		respond.Internal(c, err.Error())
+		return
+	}
+	info, ok := h.optionalSession(c)
+	if ok && info.Role == model.RoleManager {
+		filtered := items[:0]
+		for _, pe := range items {
+			if auth.CanAccessProjectEnv(info, pe.ID, pe.ProjectID, pe.EnvID) {
+				filtered = append(filtered, pe)
+			}
+		}
+		items = filtered
+	}
+	respond.OK(c, gin.H{"items": items})
 }
 
 func (h *Handler) ListEnvironments(c *gin.Context) {
@@ -152,7 +204,7 @@ func (h *Handler) ListProjectEnvJobs(c *gin.Context) {
 		return
 	}
 	info, ok := h.optionalSession(c)
-	if ok && (!auth.CanAccessProject(info, pe.ProjectID) || !auth.CanAccessEnv(info, pe.EnvID)) {
+	if ok && !auth.CanAccessProjectEnv(info, pe.ID, pe.ProjectID, pe.EnvID) {
 		respond.Forbidden(c, "无权查看该发布历史")
 		return
 	}
@@ -182,7 +234,7 @@ func (h *Handler) ListJobs(c *gin.Context) {
 	if ok && info.Role == model.RoleManager {
 		filtered := items[:0]
 		for _, it := range items {
-			if auth.CanAccessProject(info, it.ProjectID) && auth.CanAccessEnv(info, it.EnvID) {
+			if auth.CanAccessProjectEnv(info, it.ProjectEnvID, it.ProjectID, it.EnvID) {
 				filtered = append(filtered, it)
 			}
 		}
@@ -205,7 +257,7 @@ func (h *Handler) GetJob(c *gin.Context) {
 		return
 	}
 	info, ok := h.optionalSession(c)
-	if ok && (!auth.CanAccessProject(info, j.ProjectID) || !auth.CanAccessEnv(info, j.EnvID)) {
+	if ok && !auth.CanAccessProjectEnv(info, j.ProjectEnvID, j.ProjectID, j.EnvID) {
 		respond.Forbidden(c, "无权查看该发布记录")
 		return
 	}
@@ -219,7 +271,7 @@ func sanitizeJob(j *model.DeployJob, info model.SessionInfo, authed bool) {
 		return
 	}
 	if authed && info.Role == model.RoleManager &&
-		auth.CanAccessProject(info, j.ProjectID) && auth.CanAccessEnv(info, j.EnvID) {
+		auth.CanAccessProjectEnv(info, j.ProjectEnvID, j.ProjectID, j.EnvID) {
 		return
 	}
 	j.LogTail = ""

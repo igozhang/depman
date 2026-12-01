@@ -149,22 +149,22 @@ type ProjectCapsule struct {
 }
 
 type ScopedKey struct {
-	ID          string    `json:"id"`
-	Label       string    `json:"label"`
-	KeyHint     string    `json:"keyHint"` // first 2 + **** + last 2, never full after create
-	ProjectIDs  []string  `json:"projectIds"`
-	EnvIDs      []string  `json:"envIds"`
-	ExpiresAt   time.Time `json:"expiresAt"`
-	CreatedAt   time.Time `json:"createdAt"`
-	CreatedBy   string    `json:"createdBy"`
-	PlainKey    string    `json:"plainKey,omitempty"` // only on create response
+	ID             string    `json:"id"`
+	Label          string    `json:"label"`
+	KeyHint        string    `json:"keyHint"` // first 2 + **** + last 2, never full after create
+	ProjectIDs     []string  `json:"projectIds"`
+	EnvIDs         []string  `json:"envIds"`                   // 由所选任务推导；旧 key 可能仅有此项
+	ProjectEnvIDs  []string  `json:"projectEnvIds,omitempty"` // 发布任务（细粒度）
+	ExpiresAt      time.Time `json:"expiresAt"`
+	CreatedAt      time.Time `json:"createdAt"`
+	CreatedBy      string    `json:"createdBy"`
+	PlainKey       string    `json:"plainKey,omitempty"` // only on create response
 }
 
 type ScopedKeyInput struct {
-	Label      string   `json:"label"`
-	ProjectIDs []string `json:"projectIds"`
-	EnvIDs     []string `json:"envIds"`
-	TTLHours   int      `json:"ttlHours"` // default 24, max 168
+	Label         string   `json:"label"`
+	ProjectEnvIDs []string `json:"projectEnvIds"` // 必选：发布任务；项目/环境由服务端推导
+	TTLHours      int      `json:"ttlHours"`      // 默认 1，最长 168（7 天）；≤0 按默认
 }
 
 type DeployJob struct {
@@ -187,8 +187,9 @@ type DeployInput struct {
 }
 
 type SessionInfo struct {
-	Role       string   `json:"role"`
-	ProjectIDs []string `json:"projectIds,omitempty"`
-	EnvIDs     []string `json:"envIds,omitempty"`
-	Label      string   `json:"label,omitempty"`
+	Role           string   `json:"role"`
+	ProjectIDs     []string `json:"projectIds,omitempty"`
+	EnvIDs         []string `json:"envIds,omitempty"`
+	ProjectEnvIDs  []string `json:"projectEnvIds,omitempty"`
+	Label          string   `json:"label,omitempty"`
 }

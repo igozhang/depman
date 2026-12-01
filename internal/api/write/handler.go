@@ -353,8 +353,8 @@ func (h *Handler) Deploy(c *gin.Context) {
 		respond.Internal(c, err.Error())
 		return
 	}
-	if !auth.CanAccessProject(info, pe.ProjectID) || !auth.CanAccessEnv(info, pe.EnvID) {
-		respond.Forbidden(c, "无权发布该项目/环境")
+	if !auth.CanAccessProjectEnv(info, pe.ID, pe.ProjectID, pe.EnvID) {
+		respond.Forbidden(c, "无权发布该任务")
 		return
 	}
 	syncMode := strings.ToLower(strings.TrimSpace(pe.SyncMode))
@@ -461,12 +461,17 @@ func (h *Handler) DeleteScopedKey(c *gin.Context) {
 		respond.Forbidden(c, "需要项目超管权限")
 		return
 	}
-	if err := h.Store.DeleteScopedKey(c.Param("id")); err == store.ErrNotFound {
+	id := c.Param("id")
+	plain, _ := h.Store.PlainScopedKey(id) // best-effort；撤销会话用
+	if err := h.Store.DeleteScopedKey(id); err == store.ErrNotFound {
 		respond.NotFound(c, "不存在")
 		return
 	} else if err != nil {
 		respond.Internal(c, err.Error())
 		return
+	}
+	if plain != "" && h.Auth != nil {
+		h.Auth.RevokeSessionsForKey(plain)
 	}
 	respond.OK(c, gin.H{"ok": true})
 }

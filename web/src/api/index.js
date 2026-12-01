@@ -30,6 +30,9 @@ export const readApi = {
   job(id) {
     return http.get(`/read/jobs/${id}`)
   },
+  projectEnvs(projectId) {
+    return http.get('/read/project-envs', { params: { projectId: projectId || undefined } })
+  },
   projectEnvJobs(projectEnvId) {
     return http.get(`/read/project-envs/${projectEnvId}/jobs`)
   },

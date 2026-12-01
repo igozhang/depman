@@ -452,6 +452,44 @@ input:disabled, select:disabled, textarea:disabled {
 .ops-msg { min-height: 1.25em; font-size: 13px; }
 .ops-msg.is-ok { color: var(--ok); }
 .ops-msg.is-err { color: var(--danger); }
+.scope-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  max-height: 280px;
+  overflow: auto;
+}
+.scope-project-head,
+.scope-task {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.scope-project-head input,
+.scope-task input {
+  width: auto;
+  margin: 0;
+  padding: 0;
+  flex-shrink: 0;
+}
+.scope-count {
+  font-size: 12px;
+  margin-left: 2px;
+}
+.scope-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 0 1.35rem;
+}
 .notice { margin: 0 0 0.5rem; }
 .ops-ok { color: var(--ok); }
 .ops-expiry.is-warn { color: var(--warn); }

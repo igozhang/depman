@@ -121,6 +121,7 @@ CREATE TABLE IF NOT EXISTS scoped_keys (
   key_hint TEXT NOT NULL DEFAULT '',
   project_ids TEXT NOT NULL DEFAULT '[]',
   env_ids TEXT NOT NULL DEFAULT '[]',
+  project_env_ids TEXT NOT NULL DEFAULT '[]',
   expires_at INTEGER NOT NULL,
   created_at INTEGER NOT NULL,
   created_by TEXT NOT NULL DEFAULT '',
@@ -174,6 +175,9 @@ CREATE INDEX IF NOT EXISTS idx_jobs_pe_created ON deploy_jobs(project_env_id, cr
 		if err := s.ensureColumn("project_envs", col.name, col.decl); err != nil {
 			return err
 		}
+	}
+	if err := s.ensureColumn("scoped_keys", "project_env_ids", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+		return err
 	}
 	return nil
 }

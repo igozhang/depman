@@ -10,12 +10,27 @@ const msg = ref('')
 const msgOk = ref(null)
 const scoped = ref([])
 const projects = ref([])
-const envs = ref([])
-const issue = ref({ label: '', ttlHours: 24, projectIds: [], envIds: [] })
+const tasks = ref([])
+/** 与后端 store.NormalizeScopedTTLHours 一致：默认 1h，最长 168h */
+const SCOPED_TTL_DEFAULT = 1
+const SCOPED_TTL_MAX = 168
+
+function emptyIssueForm() {
+  return { label: '', ttlHours: SCOPED_TTL_DEFAULT, projectEnvIds: [] }
+}
+
+const issue = ref(emptyIssueForm())
 const issuedPlain = ref('')
 /** @type {import('vue').Ref<string>} */
 const copiedScopedId = ref('')
 let copiedScopedTimer = 0
+
+function normalizeIssueTTL(raw) {
+  const n = Number(raw)
+  if (!Number.isFinite(n) || n <= 0) return SCOPED_TTL_DEFAULT
+  if (n > SCOPED_TTL_MAX) return SCOPED_TTL_MAX
+  return Math.floor(n)
+}
 
 const expiryText = computed(() => {
   if (!canWrite.value || !state.expiresAt) return ''
@@ -25,6 +40,64 @@ const expiryText = computed(() => {
 })
 
 const expiryWarn = computed(() => canWrite.value && remainingSec() < 5 * 60)
+
+const tasksByProject = computed(() => {
+  /** @type {Record<string, any[]>} */
+  const map = {}
+  for (const t of tasks.value) {
+    const pid = t.projectId || ''
+    if (!map[pid]) map[pid] = []
+    map[pid].push(t)
+  }
+  return map
+})
+
+function tasksOf(projectId) {
+  return tasksByProject.value[projectId] || []
+}
+
+function taskTitle(t) {
+  return t?.name || t?.id || '发布任务'
+}
+
+function projectChecked(projectId) {
+  const list = tasksOf(projectId)
+  if (!list.length) return false
+  return list.every((t) => issue.value.projectEnvIds.includes(t.id))
+}
+
+function projectIndeterminate(projectId) {
+  const list = tasksOf(projectId)
+  if (!list.length) return false
+  const n = list.filter((t) => issue.value.projectEnvIds.includes(t.id)).length
+  return n > 0 && n < list.length
+}
+
+function toggleProject(projectId, checked) {
+  const list = tasksOf(projectId)
+  const ids = new Set(issue.value.projectEnvIds)
+  if (checked) {
+    for (const t of list) ids.add(t.id)
+  } else {
+    for (const t of list) ids.delete(t.id)
+  }
+  issue.value.projectEnvIds = [...ids]
+}
+
+function toggleTask(taskId, checked) {
+  const ids = new Set(issue.value.projectEnvIds)
+  if (checked) ids.add(taskId)
+  else ids.delete(taskId)
+  issue.value.projectEnvIds = [...ids]
+}
+
+function onProjectChange(projectId, e) {
+  toggleProject(projectId, e.target.checked)
+}
+
+function onTaskChange(taskId, e) {
+  toggleTask(taskId, e.target.checked)
+}
 
 async function submit() {
   const k = String(key.value || '').trim()
@@ -43,6 +116,9 @@ async function submit() {
 function onLogout() {
   logout()
   scoped.value = []
+  projects.value = []
+  tasks.value = []
+  issue.value = emptyIssueForm()
   issuedPlain.value = ''
   msg.value = ''
   msgOk.value = null
@@ -51,34 +127,49 @@ function onLogout() {
 async function loadScoped() {
   if (!isSuper.value) {
     scoped.value = []
+    projects.value = []
+    tasks.value = []
     return
   }
   try {
-    const [sk, p, e] = await Promise.all([readApi.scopedKeys(), readApi.projects(), readApi.environments()])
+    const [sk, p, pe] = await Promise.all([
+      readApi.scopedKeys(),
+      readApi.projects(),
+      readApi.projectEnvs()
+    ])
     scoped.value = Array.isArray(sk?.items) ? sk.items : []
     projects.value = Array.isArray(p?.items) ? p.items : []
-    envs.value = Array.isArray(e?.items) ? e.items : []
+    tasks.value = Array.isArray(pe?.items) ? pe.items : []
+    // 去掉已不存在的任务勾选，避免签发幽灵 ID
+    const alive = new Set(tasks.value.map((t) => t.id))
+    issue.value.projectEnvIds = issue.value.projectEnvIds.filter((id) => alive.has(id))
   } catch {
     scoped.value = []
+    projects.value = []
+    tasks.value = []
   }
-}
-
-function toggleId(list, id) {
-  const i = list.indexOf(id)
-  if (i >= 0) list.splice(i, 1)
-  else list.push(id)
 }
 
 async function createScoped() {
   issuedPlain.value = ''
+  msg.value = ''
+  msgOk.value = null
+  if (!issue.value.projectEnvIds.length) {
+    msg.value = '请至少选择一个发布任务'
+    msgOk.value = false
+    return
+  }
+  const ttlHours = normalizeIssueTTL(issue.value.ttlHours)
+  issue.value.ttlHours = ttlHours
   try {
     const k = await writeApi.createScopedKey({
       label: issue.value.label,
-      ttlHours: Number(issue.value.ttlHours) || 24,
-      projectIds: [...issue.value.projectIds],
-      envIds: [...issue.value.envIds]
+      ttlHours,
+      projectEnvIds: [...issue.value.projectEnvIds]
     })
     issuedPlain.value = k?.plainKey || ''
+    // 任务勾选清空；标签与有效小时保留（已手动改过的时长在连签时继续用）
+    issue.value.projectEnvIds = []
     await loadScoped()
   } catch (e) {
     msg.value = e?.message || '签发失败'
@@ -111,6 +202,15 @@ async function removeScoped(id) {
     msg.value = e?.message || '撤销失败'
     msgOk.value = false
   }
+}
+
+function scopeSummary(k) {
+  const n = Array.isArray(k?.projectEnvIds) ? k.projectEnvIds.length : 0
+  if (n > 0) return `${n} 个任务`
+  const np = Array.isArray(k?.projectIds) ? k.projectIds.length : 0
+  const ne = Array.isArray(k?.envIds) ? k.envIds.length : 0
+  if (np || ne) return `旧范围 · 项目 ${np} / 环境 ${ne}`
+  return '—'
 }
 
 watch(isSuper, (v) => {
@@ -158,6 +258,7 @@ onUnmounted(() => {
         <div class="toolbar">
           <div>
             <h2 style="margin:0;font-size:1.05rem">签发项目管理 key</h2>
+            <p class="muted" style="margin:0.25rem 0 0">按项目勾选发布任务；选中项目默认全选其下任务，可再取消部分。</p>
           </div>
         </div>
         <div class="form-grid">
@@ -167,34 +268,48 @@ onUnmounted(() => {
           </div>
           <div class="form-row">
             <label>有效小时</label>
-            <input v-model.number="issue.ttlHours" type="number" min="1" max="168" />
+            <input
+              v-model.number="issue.ttlHours"
+              type="number"
+              :min="1"
+              :max="SCOPED_TTL_MAX"
+              :placeholder="String(SCOPED_TTL_DEFAULT)"
+              @change="issue.ttlHours = normalizeIssueTTL(issue.ttlHours)"
+              @blur="issue.ttlHours = normalizeIssueTTL(issue.ttlHours)"
+            />
+            <p class="muted form-hint">默认 {{ SCOPED_TTL_DEFAULT }} 小时（未改则用默认）；最长 {{ SCOPED_TTL_MAX }}（7 天）。</p>
           </div>
         </div>
         <div class="form-row">
-          <label>项目（可多选）</label>
-          <div class="kv-row">
-            <label v-for="p in projects" :key="p.id" class="status-pill" style="cursor:pointer">
-              <input
-                type="checkbox"
-                :checked="issue.projectIds.includes(p.id)"
-                @change="toggleId(issue.projectIds, p.id)"
-              />
-              {{ p.name }}
-            </label>
+          <label>项目 / 任务（可多选）</label>
+          <div v-if="!projects.length" class="muted">暂无项目</div>
+          <div v-else class="scope-tree">
+            <div v-for="p in projects" :key="p.id" class="scope-project">
+              <label class="scope-project-head">
+                <input
+                  type="checkbox"
+                  :checked="projectChecked(p.id)"
+                  :disabled="!tasksOf(p.id).length"
+                  :ref="(el) => el && (el.indeterminate = projectIndeterminate(p.id))"
+                  @change="onProjectChange(p.id, $event)"
+                />
+                <span>{{ p.name }}</span>
+                <span class="muted scope-count">{{ tasksOf(p.id).length }} 个任务</span>
+              </label>
+              <div v-if="tasksOf(p.id).length" class="scope-tasks">
+                <label v-for="t in tasksOf(p.id)" :key="t.id" class="scope-task">
+                  <input
+                    type="checkbox"
+                    :checked="issue.projectEnvIds.includes(t.id)"
+                    @change="onTaskChange(t.id, $event)"
+                  />
+                  <span>{{ taskTitle(t) }}</span>
+                </label>
+              </div>
+              <p v-else class="muted form-hint" style="margin-left:1.4rem">该项目暂无发布任务</p>
+            </div>
           </div>
-        </div>
-        <div class="form-row">
-          <label>环境（可多选）</label>
-          <div class="kv-row">
-            <label v-for="e in envs" :key="e.id" class="status-pill" style="cursor:pointer">
-              <input
-                type="checkbox"
-                :checked="issue.envIds.includes(e.id)"
-                @change="toggleId(issue.envIds, e.id)"
-              />
-              {{ e.name }}
-            </label>
-          </div>
+          <p class="muted form-hint">已选 {{ issue.projectEnvIds.length }} 个任务</p>
         </div>
         <div class="actions">
           <button type="button" class="btn btn-primary" @click="createScoped">签发</button>
@@ -208,6 +323,7 @@ onUnmounted(() => {
             <tr>
               <th>标签</th>
               <th>hint</th>
+              <th>范围</th>
               <th>过期</th>
               <th></th>
             </tr>
@@ -216,6 +332,7 @@ onUnmounted(() => {
             <tr v-for="k in scoped" :key="k.id">
               <td>{{ k.label }}</td>
               <td><code>{{ k.keyHint }}</code></td>
+              <td class="muted">{{ scopeSummary(k) }}</td>
               <td>{{ new Date(k.expiresAt).toLocaleString('zh-CN', { hour12: false }) }}</td>
               <td class="actions">
                 <button
@@ -228,7 +345,7 @@ onUnmounted(() => {
               </td>
             </tr>
             <tr v-if="!scoped.length">
-              <td colspan="4" class="muted">暂无作用域 key</td>
+              <td colspan="5" class="muted">暂无作用域 key</td>
             </tr>
           </tbody>
         </table>

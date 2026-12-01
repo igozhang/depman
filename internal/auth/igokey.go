@@ -24,17 +24,18 @@ type keyEntry struct {
 }
 
 type session struct {
-	igoKey       string
-	igoExpiresAt time.Time
-	role         string // super | manager
-	label        string
-	projectIDs   []string
-	envIDs       []string
+	igoKey         string
+	igoExpiresAt   time.Time
+	role           string // super | manager
+	label          string
+	projectIDs     []string
+	envIDs         []string
+	projectEnvIDs  []string
 }
 
 // ScopedKeyChecker validates project-manager keys stored elsewhere (SQLite).
 type ScopedKeyChecker interface {
-	LookupScopedKey(plain string) (ok bool, expiresAt time.Time, label string, projectIDs, envIDs []string)
+	LookupScopedKey(plain string) (ok bool, expiresAt time.Time, label string, projectIDs, envIDs, projectEnvIDs []string)
 }
 
 // Service issues the 8-letter site key, sessions, and write-token checks.

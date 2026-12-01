@@ -60,7 +60,7 @@ func (s *Service) tokenStateOf(tok string) (tokenState, session) {
 			s.sessMu.Unlock()
 			return tokenKeyRevoked, sess
 		}
-		ok, exp, _, _, _ := s.scoped.LookupScopedKey(sess.igoKey)
+		ok, exp, _, _, _, _ := s.scoped.LookupScopedKey(sess.igoKey)
 		if !ok || !exp.After(now) {
 			s.sessMu.Lock()
 			delete(s.sessions, tok)
@@ -122,7 +122,7 @@ func (s *Service) IssueSession(key string) (token string, expiresAt time.Time, i
 	}
 
 	if s.scoped != nil {
-		valid, exp, label, pids, eids := s.scoped.LookupScopedKey(key)
+		valid, exp, label, pids, eids, peIDs := s.scoped.LookupScopedKey(key)
 		if valid {
 			tok, err := newSessionToken()
 			if err != nil {
@@ -134,19 +134,21 @@ func (s *Service) IssueSession(key string) (token string, expiresAt time.Time, i
 			s.sessMu.Lock()
 			s.pruneSessionsLocked(time.Now())
 			s.sessions[tok] = session{
-				igoKey:       key,
-				igoExpiresAt: exp,
-				role:         model.RoleManager,
-				label:        label,
-				projectIDs:   append([]string{}, pids...),
-				envIDs:       append([]string{}, eids...),
+				igoKey:        key,
+				igoExpiresAt:  exp,
+				role:          model.RoleManager,
+				label:         label,
+				projectIDs:    append([]string{}, pids...),
+				envIDs:        append([]string{}, eids...),
+				projectEnvIDs: append([]string{}, peIDs...),
 			}
 			s.sessMu.Unlock()
 			info = model.SessionInfo{
-				Role:       model.RoleManager,
-				Label:      label,
-				ProjectIDs: pids,
-				EnvIDs:     eids,
+				Role:          model.RoleManager,
+				Label:         label,
+				ProjectIDs:    pids,
+				EnvIDs:        eids,
+				ProjectEnvIDs: peIDs,
 			}
 			return tok, exp, info, true
 		}
@@ -162,10 +164,11 @@ func (s *Service) SessionCheck(tok string) (expiresInSec int, info model.Session
 			sec = 0
 		}
 		info = model.SessionInfo{
-			Role:       sess.role,
-			Label:      sess.label,
-			ProjectIDs: append([]string{}, sess.projectIDs...),
-			EnvIDs:     append([]string{}, sess.envIDs...),
+			Role:          sess.role,
+			Label:         sess.label,
+			ProjectIDs:    append([]string{}, sess.projectIDs...),
+			EnvIDs:        append([]string{}, sess.envIDs...),
+			ProjectEnvIDs: append([]string{}, sess.projectEnvIDs...),
 		}
 		return sec, info, "", true
 	}
@@ -189,10 +192,11 @@ func (s *Service) SessionOf(tok string) (info model.SessionInfo, expiresAt time.
 		return info, time.Time{}, false
 	}
 	info = model.SessionInfo{
-		Role:       sess.role,
-		Label:      sess.label,
-		ProjectIDs: append([]string{}, sess.projectIDs...),
-		EnvIDs:     append([]string{}, sess.envIDs...),
+		Role:          sess.role,
+		Label:         sess.label,
+		ProjectIDs:    append([]string{}, sess.projectIDs...),
+		EnvIDs:        append([]string{}, sess.envIDs...),
+		ProjectEnvIDs: append([]string{}, sess.projectEnvIDs...),
 	}
 	return info, sess.igoExpiresAt, true
 }
@@ -214,7 +218,12 @@ func (s *Service) pruneSessionsLocked(now time.Time) {
 }
 
 func (s *Service) revokeSessionsForKey(igoKey string) {
-	if igoKey == "" {
+	s.RevokeSessionsForKey(igoKey)
+}
+
+// RevokeSessionsForKey drops in-memory sessions issued for the given plain key.
+func (s *Service) RevokeSessionsForKey(igoKey string) {
+	if s == nil || igoKey == "" {
 		return
 	}
 	now := time.Now()
@@ -236,8 +245,12 @@ func CanAccessProject(info model.SessionInfo, projectID string) bool {
 	if info.Role != model.RoleManager {
 		return false
 	}
+	// 任务级 key 必须带推导出的 projectIds；空列表视为无权限（勿当成「全部项目」）
+	if len(info.ProjectEnvIDs) > 0 && len(info.ProjectIDs) == 0 {
+		return false
+	}
 	if len(info.ProjectIDs) == 0 {
-		return true // empty means all projects within env scope
+		return true // 旧 key：仅环境范围时，项目不限
 	}
 	for _, id := range info.ProjectIDs {
 		if id == projectID {
@@ -258,8 +271,11 @@ func CanAccessEnv(info model.SessionInfo, envID string) bool {
 	if envID == "" {
 		return true
 	}
+	if len(info.ProjectEnvIDs) > 0 && len(info.EnvIDs) == 0 {
+		return false
+	}
 	if len(info.EnvIDs) == 0 {
-		return true
+		return true // 旧 key：仅项目范围时，环境不限
 	}
 	for _, id := range info.EnvIDs {
 		if id == envID {
@@ -267,6 +283,26 @@ func CanAccessEnv(info model.SessionInfo, envID string) bool {
 		}
 	}
 	return false
+}
+
+// CanAccessProjectEnv checks publish-task scope.
+// When ProjectEnvIDs is set, only those tasks are allowed; otherwise fall back to project+env.
+func CanAccessProjectEnv(info model.SessionInfo, peID, projectID, envID string) bool {
+	if info.Role == model.RoleSuper {
+		return true
+	}
+	if info.Role != model.RoleManager {
+		return false
+	}
+	if len(info.ProjectEnvIDs) > 0 {
+		for _, id := range info.ProjectEnvIDs {
+			if id == peID {
+				return true
+			}
+		}
+		return false
+	}
+	return CanAccessProject(info, projectID) && CanAccessEnv(info, envID)
 }
 
 func IsSuper(info model.SessionInfo) bool {
