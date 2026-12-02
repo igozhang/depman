@@ -166,14 +166,30 @@ func (r *Runner) run(jobID string) {
 		appendLog(fmt.Sprintf("[depman] === host %d/%d: %s@%s:%d ===", i+1, total, user, cred.Host, port))
 
 		if syncMode == model.SyncModeUpload {
-			appendLog(fmt.Sprintf("[depman] sftp upload → %s", remotePath))
+			// SFTP 不能 sudo：先 mkdir，并把目录临时归属给当前 SSH 用户，上传后再 chown 到目标属主。
+			appendLog(fmt.Sprintf("[depman] prepare remote dir %s (root/sudo mkdir；非 root 时临时 chown → %s)", remotePath, user))
+			prepRes, err := sshCli.Run(ctx, "", buildRemotePrepareScript(user, remotePath), 2*time.Minute)
+			logBuf.WriteString(prepRes.Output)
+			if !strings.HasSuffix(prepRes.Output, "\n") && prepRes.Output != "" {
+				logBuf.WriteByte('\n')
+			}
+			_ = r.Store.UpdateDeployJob(jobID, "running", logBuf.String(), "", &start, nil)
+			if err != nil {
+				_ = r.fail(jobID, pe.ID, logBuf.String(), fmt.Sprintf(
+					"准备远端目录失败 (%s@%s → %s): %s（须 root 或免密 sudo，否则无法写入受保护路径如 /data）",
+					user, cred.Host, remotePath, err.Error(),
+				))
+				return
+			}
+
+			appendLog(fmt.Sprintf("[depman] sftp upload → %s@%s:%s", user, cred.Host, remotePath))
 			n, err := sshCli.UploadDir(ctx, localDir, remotePath, 15*time.Minute)
 			if err != nil {
-				_ = r.fail(jobID, pe.ID, logBuf.String(), fmt.Sprintf("上传失败 (%s): %s", cred.Host, err.Error()))
+				_ = r.fail(jobID, pe.ID, logBuf.String(), formatUploadErr(user, cred.Host, remotePath, err))
 				return
 			}
 			if n == 0 {
-				_ = r.fail(jobID, pe.ID, logBuf.String(), fmt.Sprintf("上传结果为 0 个文件 (%s)", cred.Host))
+				_ = r.fail(jobID, pe.ID, logBuf.String(), fmt.Sprintf("上传结果为 0 个文件 (%s@%s:%s)", user, cred.Host, remotePath))
 				return
 			}
 			appendLog(fmt.Sprintf("[depman] upload ok (%d files) → %s", n, remotePath))
@@ -189,8 +205,8 @@ func (r *Runner) run(jobID string) {
 				_ = r.Store.UpdateDeployJob(jobID, "running", logBuf.String(), "", &start, nil)
 				if err != nil {
 					_ = r.fail(jobID, pe.ID, logBuf.String(), fmt.Sprintf(
-						"修改属主失败 (%s): %s（SSH 须为 root，或该用户已配置免密 sudo）",
-						cred.Host, err.Error(),
+						"修改属主失败 (%s@%s → %s): %s（须 root 或免密 sudo）",
+						user, cred.Host, owner, err.Error(),
 					))
 					return
 				}
@@ -211,7 +227,7 @@ func (r *Runner) run(jobID string) {
 			_ = r.Store.UpdateDeployJob(jobID, "running", logBuf.String(), "", &start, nil)
 			if err != nil {
 				status = "failed"
-				errMsg = fmt.Sprintf("%s: %s", cred.Host, err.Error())
+				errMsg = fmt.Sprintf("脚本执行失败 (%s@%s): %s", user, cred.Host, err.Error())
 				break
 			}
 			if res.HasStderr && status == "ok" {
@@ -220,6 +236,9 @@ func (r *Runner) run(jobID string) {
 		}
 	}
 
+	if errMsg != "" {
+		appendLog("[depman] ERROR: " + errMsg)
+	}
 	fin := time.Now()
 	_ = r.Store.UpdateDeployJob(jobID, status, logBuf.String(), errMsg, &start, &fin)
 	_ = r.Store.MarkProjectEnvDeploy(pe.ID, status, fin)
@@ -266,6 +285,12 @@ func (r *Runner) pruneJobDirs(projectEnvID string) {
 
 func (r *Runner) fail(jobID, peID, logTail, msg string) error {
 	fin := time.Now()
+	if msg != "" {
+		if logTail != "" && !strings.HasSuffix(logTail, "\n") {
+			logTail += "\n"
+		}
+		logTail += "[depman] ERROR: " + msg + "\n"
+	}
 	err := r.Store.UpdateDeployJob(jobID, "failed", logTail, msg, nil, &fin)
 	if peID != "" {
 		_ = r.Store.MarkProjectEnvDeploy(peID, "failed", fin)
@@ -273,6 +298,18 @@ func (r *Runner) fail(jobID, peID, logTail, msg string) error {
 		r.pruneJobDirs(peID)
 	}
 	return err
+}
+
+// formatUploadErr keeps the failure reason visible in logs and hints common permission mistakes.
+func formatUploadErr(user, host, remotePath string, err error) string {
+	msg := fmt.Sprintf("上传失败 (%s@%s → %s): %s", user, host, remotePath, err.Error())
+	low := strings.ToLower(err.Error())
+	if strings.Contains(low, "permission denied") ||
+		strings.Contains(low, "permission") ||
+		strings.Contains(low, "denied") {
+		msg += "；上传前已用 sudo 准备目录，若仍无权限请检查目录 ACL / SELinux 或免密 sudo 是否生效"
+	}
+	return msg
 }
 
 func (r *Runner) Enqueue(pe model.ProjectEnv, createdBy string) (model.DeployJob, error) {
@@ -293,6 +330,15 @@ func defaultRemotePath(now time.Time) string {
 // wrapScriptWithGitdir exports gitdir so publish scripts can use $gitdir.
 func wrapScriptWithGitdir(remotePath, script string) string {
 	return "export gitdir=" + shellSingleQuote(remotePath) + "\n" + script
+}
+
+// buildRemotePrepareScript ensures remotePath exists and is writable by sshUser for SFTP.
+// SFTP itself cannot elevate; non-root sessions use sudo -n mkdir + chown to sshUser.
+func buildRemotePrepareScript(sshUser, remotePath string) string {
+	u := shellSingleQuote(sshUser)
+	p := shellSingleQuote(remotePath)
+	return "if [ \"$(id -u)\" -eq 0 ]; then mkdir -p -- " + p +
+		"; else sudo -n mkdir -p -- " + p + " && sudo -n chown -R -- " + u + " " + p + "; fi"
 }
 
 // buildRemoteChownScript changes ownership after SFTP upload.

@@ -43,13 +43,13 @@ func UploadDir(t Target, localDir, remoteDir string, timeout time.Duration, opts
 
 	cli, err := dial(t, 15*time.Second)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("ssh dial: %w", err)
 	}
 	defer cli.Close()
 
 	sc, err := sftp.NewClient(cli)
 	if err != nil {
-		return 0, fmt.Errorf("sftp: %w", err)
+		return 0, fmt.Errorf("sftp 子系统不可用或握手失败: %w", err)
 	}
 	defer sc.Close()
 
@@ -144,7 +144,7 @@ func mkdirAll(sc *sftp.Client, dir string) error {
 			if st, stErr := sc.Stat(cur); stErr == nil && st.IsDir() {
 				continue
 			}
-			return fmt.Errorf("mkdir %s: %w", cur, err)
+			return fmt.Errorf("创建远端目录失败 %s: %w", cur, err)
 		}
 	}
 	return nil
@@ -162,7 +162,7 @@ func uploadFile(sc *sftp.Client, localPath, remotePath string, mode os.FileMode)
 
 	dst, err := sc.OpenFile(remotePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
 	if err != nil {
-		return err
+		return fmt.Errorf("打开远端文件失败 %s: %w", remotePath, err)
 	}
 	defer dst.Close()
 	if _, err := io.Copy(dst, src); err != nil {

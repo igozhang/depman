@@ -405,7 +405,13 @@ function toggleHistoryItem(id) {
 }
 
 function logTextOf(j) {
-  return String(j?.logTail || j?.error || '').trim()
+  const log = String(j?.logTail || '').trimEnd()
+  const err = String(j?.error || '').trim()
+  if (!err) return log
+  if (!log) return err
+  // 旧任务可能只把原因放在 error，而 logTail 非空时以前会被 UI 丢掉
+  if (log.includes(err) || log.includes('[depman] ERROR:')) return log
+  return `${log}\n[depman] ERROR: ${err}`
 }
 
 async function copyLog(key, text) {
@@ -542,7 +548,7 @@ onUnmounted(() => {
         <span class="muted">{{ jobLog.id }}</span>
       </div>
       <div class="log-copy-wrap">
-        <div class="log-box">{{ jobLog.logTail || jobLog.error || '（等待输出…）' }}</div>
+        <div class="log-box">{{ logTextOf(jobLog) || '（等待输出…）' }}</div>
         <button
           v-if="logTextOf(jobLog)"
           type="button"
@@ -586,7 +592,7 @@ onUnmounted(() => {
               <span class="muted" style="margin-left:auto;font-size:12px">{{ historyExpanded === j.id ? '收起' : '展开' }}</span>
             </div>
             <div v-if="historyExpanded === j.id" class="log-copy-wrap">
-              <div class="log-box">{{ j.logTail || j.error || '（无输出）' }}</div>
+              <div class="log-box">{{ logTextOf(j) || '（无输出）' }}</div>
               <button
                 v-if="logTextOf(j)"
                 type="button"
@@ -687,6 +693,7 @@ onUnmounted(() => {
           </div>
           <div class="form-row">
             <label>Git 认证</label>
+    l>
             <select v-model="bindForm.gitCredId">
               <option value="">选择认证凭据</option>
               <option v-for="c in bindGitCreds" :key="c.id" :value="c.id">
@@ -705,7 +712,7 @@ onUnmounted(() => {
               <input v-model="bindForm.remotePath" placeholder="留空 → /tmp/depman-时间戳" />
             </div>
           </div>
-          <p class="muted form-hint">可填 /tmp/pys；留空则每次发布使用 /tmp/depman-时间戳。</p>
+          <p class="muted form-hint">留空则每次发布使用 /tmp/depman-时间戳。</p>
           <div class="form-row">
             <label>远端用户 / 属组</label>
             <input
@@ -713,7 +720,9 @@ onUnmounted(() => {
               placeholder="留空不改属主；如 www-data、1000 或 1000:1000"
             />
           </div>
-          <p class="muted form-hint">上传后 chown；SSH 须为 root，或该用户已配置免密 sudo。</p>
+          <p class="muted form-hint">
+            上传前会用 sudo 创建目录并临时归属当前 SSH 用户，成功后再 chown 到目标属主；须 root 或免密 sudo。
+          </p>
         </template>
         <div class="form-row">
           <label>工作目录</label>
