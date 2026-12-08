@@ -255,14 +255,27 @@ function sshHostLabel(c) {
   return `${scope}${c.name} · ${c.host}${port}`
 }
 
+/** 与后端 normalizeRemoteOwner 一致，仅用于展示 */
+function formatRemoteOwner(raw) {
+  const s = String(raw || '').trim()
+  if (!s) return 'root:root'
+  const i = s.search(/[:.]/)
+  if (i >= 0) {
+    const user = s.slice(0, i)
+    const group = s.slice(i + 1)
+    if (!user || !group) return 'root:root'
+    return `${user}:${group}`
+  }
+  return `${s}:${s}`
+}
+
 function taskSummary(pe) {
   const lines = []
   const n = peSshIds(pe).length
   if (n > 0) lines.push(n === 1 ? '1 台主机' : `${n} 台主机`)
   if (pe.syncMode === 'upload') {
     lines.push(`${pe.gitUrl || '（未填仓库）'} @ ${pe.gitRef || 'master'}`)
-    const owner = pe.remoteOwner ? ` (${pe.remoteOwner})` : ''
-    lines.push(`→ ${pe.remotePath || '（未填远端）'}${owner}`)
+    lines.push(`→ ${pe.remotePath || '（未填远端）'} (${formatRemoteOwner(pe.remoteOwner)})`)
   }
   if (pe.workDir) lines.push(`dir: ${pe.workDir}`)
   if (pe.script) lines.push(pe.script)
@@ -306,8 +319,8 @@ async function saveBind() {
       return
     }
     const remoteOwner = String(bindForm.value.remoteOwner || '').trim()
-    if (remoteOwner && !/^[A-Za-z0-9_.][A-Za-z0-9_.-]*(:[A-Za-z0-9_.][A-Za-z0-9_.-]*)?$/.test(remoteOwner)) {
-      err.value = '远端属主格式须为 user、uid、user:group 或 uid:gid'
+    if (remoteOwner && !/^[A-Za-z0-9_][A-Za-z0-9_-]*(?:[:.][A-Za-z0-9_][A-Za-z0-9_-]*)?$/.test(remoteOwner)) {
+      err.value = '远端用户/属组格式：user、user:group 或 user.group（连接符仅 : 或 .）；留空默认 root:root'
       return
     }
   } else if (!String(bindForm.value.script || '').trim()) {
@@ -713,23 +726,29 @@ onUnmounted(() => {
             </div>
           </div>
           <p class="muted form-hint">留空则每次发布使用 /tmp/depman-时间戳。</p>
-          <div class="form-row">
-            <label>远端用户 / 属组</label>
-            <input
-              v-model="bindForm.remoteOwner"
-              placeholder="留空不改属主；如 www-data、1000 或 1000:1000"
-            />
+          <div class="form-grid form-grid-controls">
+            <div class="form-row">
+              <label>远端用户 / 属组</label>
+              <input
+                v-model="bindForm.remoteOwner"
+                placeholder="留空 → root:root；如 userroot 或 userroot:userroot"
+              />
+            </div>
+            <div class="form-row">
+              <label>工作目录</label>
+              <input
+                v-model="bindForm.workDir"
+                placeholder="脚本 cd 目录（可空）"
+              />
+            </div>
           </div>
           <p class="muted form-hint">
-            上传前会用 sudo 创建目录并临时归属当前 SSH 用户，成功后再 chown 到目标属主；须 root 或免密 sudo。
+            连接符仅 : 或 .；单段表示用户=属组；留空按 root:root。目录不可写时会 sudo 准备；最终 chown 非 root 会话须免密 sudo。
           </p>
         </template>
-        <div class="form-row">
+        <div v-else class="form-row">
           <label>工作目录</label>
-          <input
-            v-model="bindForm.workDir"
-            :placeholder="syncUpload ? '脚本执行时 cd 的目录（与远端同步路径无关，可空）' : '/opt/app'"
-          />
+          <input v-model="bindForm.workDir" placeholder="/opt/app" />
         </div>
         <div class="form-row">
           <label>发布脚本{{ syncUpload ? '（可选）' : '' }}</label>

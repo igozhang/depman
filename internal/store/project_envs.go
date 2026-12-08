@@ -15,8 +15,8 @@ import (
 
 const projectEnvSelect = `SELECT id, project_id, env_id, name, ssh_cred_id, ssh_cred_ids, git_cred_id, git_url, git_ref, sync_mode, remote_path, remote_owner, script, work_dir, last_status, last_deploy_at, deploy_count, created_at, updated_at FROM project_envs`
 
-// remoteOwnerRe: user / uid / user:group / uid:gid（用户名或数字 ID）
-var remoteOwnerRe = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_.-]*(:[A-Za-z0-9_.][A-Za-z0-9_.-]*)?$`)
+// remoteOwnerRe: user / uid；连接符仅支持 : 或 .（如 user:group、user.group）；单段表示用户=属组
+var remoteOwnerRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]*(?:[:.][A-Za-z0-9_][A-Za-z0-9_-]*)?$`)
 
 func (s *Store) ListProjectEnvs(projectID string) ([]model.ProjectEnv, error) {
 	q := projectEnvSelect
@@ -208,7 +208,7 @@ func (s *Store) UpsertProjectEnv(in model.ProjectEnvInput) (model.ProjectEnv, er
 			return model.ProjectEnv{}, fmtError("远端路径须为绝对路径（以 / 开头），或留空使用默认")
 		}
 		if remoteOwner != "" && !remoteOwnerRe.MatchString(remoteOwner) {
-			return model.ProjectEnv{}, fmtError("远端属主格式须为 user、uid、user:group 或 uid:gid")
+			return model.ProjectEnv{}, fmtError("远端用户/属组格式：user、user:group 或 user.group（连接符仅 : 或 .）；留空默认 root:root")
 		}
 		if gitRef == "" {
 			gitRef = "master"

@@ -115,7 +115,7 @@ type ProjectEnv struct {
 	GitRef       string     `json:"gitRef,omitempty"`      // branch/tag; default master when syncing
 	SyncMode     string     `json:"syncMode,omitempty"`    // none | upload
 	RemotePath   string     `json:"remotePath,omitempty"`  // remote dir for upload sync
-	RemoteOwner  string     `json:"remoteOwner,omitempty"` // user[:group] or uid[:gid]; chown after upload
+	RemoteOwner  string     `json:"remoteOwner,omitempty"` // user / user:group / user.group; empty → root:root at deploy
 	Script       string     `json:"script"`
 	WorkDir      string     `json:"workDir,omitempty"` // remote cd for script
 	LastStatus   string     `json:"lastStatus,omitempty"` // idle | running | ok | warn | failed

@@ -28,10 +28,34 @@ func TestWrapScriptWithGitdir(t *testing.T) {
 	}
 }
 
+func TestNormalizeRemoteOwner(t *testing.T) {
+	cases := map[string]string{
+		"":                   "root:root",
+		"  ":                 "root:root",
+		"userroot":           "userroot:userroot",
+		"userroot:userroot":  "userroot:userroot",
+		"userroot.userroot":  "userroot:userroot",
+		"1000:1000":          "1000:1000",
+		"www-data.www-data":  "www-data:www-data",
+	}
+	for in, want := range cases {
+		if got := normalizeRemoteOwner(in); got != want {
+			t.Fatalf("normalizeRemoteOwner(%q)=%q want %q", in, got, want)
+		}
+	}
+}
+
 func TestBuildRemotePrepareScript(t *testing.T) {
 	got := buildRemotePrepareScript("igo", "/data/1202igo")
-	if !strings.Contains(got, "sudo -n mkdir -p -- '/data/1202igo'") {
+	if !strings.Contains(got, "mkdir -p -- '/data/1202igo'") {
 		t.Fatalf("mkdir: %q", got)
+	}
+	// 先普通创建，失败才 sudo，避免 /tmp 等可写路径被免密 sudo 卡住
+	if !strings.Contains(got, "[ -w '/data/1202igo' ]") {
+		t.Fatalf("want writable check before sudo: %q", got)
+	}
+	if !strings.Contains(got, "sudo -n mkdir -p -- '/data/1202igo'") {
+		t.Fatalf("sudo mkdir fallback: %q", got)
 	}
 	if !strings.Contains(got, "sudo -n chown -R -- 'igo' '/data/1202igo'") {
 		t.Fatalf("temp chown: %q", got)

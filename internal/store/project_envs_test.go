@@ -110,6 +110,19 @@ func TestUpsertProjectEnvSyncUpload(t *testing.T) {
 		t.Fatalf("remoteOwner=%q", pe3.RemoteOwner)
 	}
 
+	peDot, err := st.UpsertProjectEnv(model.ProjectEnvInput{
+		ProjectID: p.ID, EnvID: env.ID, Name: "dot-owner",
+		SSHCredIDs: []string{ssh.ID}, SyncMode: model.SyncModeUpload,
+		GitCredID: git.ID, GitURL: "http://gitlab.example/group/app.git",
+		RemotePath: "/tmp/pys", RemoteOwner: "userroot.userroot",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if peDot.RemoteOwner != "userroot.userroot" {
+		t.Fatalf("dot remoteOwner=%q", peDot.RemoteOwner)
+	}
+
 	_, err = st.UpsertProjectEnv(model.ProjectEnvInput{
 		ProjectID: p.ID, EnvID: env.ID, Name: "bad-owner",
 		SSHCredIDs: []string{ssh.ID}, SyncMode: model.SyncModeUpload,
@@ -118,6 +131,16 @@ func TestUpsertProjectEnvSyncUpload(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected reject invalid remote owner")
+	}
+
+	_, err = st.UpsertProjectEnv(model.ProjectEnvInput{
+		ProjectID: p.ID, EnvID: env.ID, Name: "bad-owner-multi",
+		SSHCredIDs: []string{ssh.ID}, SyncMode: model.SyncModeUpload,
+		GitCredID: git.ID, GitURL: "http://gitlab.example/group/app.git",
+		RemotePath: "/tmp/pys", RemoteOwner: "a:b:c",
+	})
+	if err == nil {
+		t.Fatal("expected reject multi-separator remote owner")
 	}
 }
 

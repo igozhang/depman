@@ -194,22 +194,21 @@ func (r *Runner) run(jobID string) {
 			}
 			appendLog(fmt.Sprintf("[depman] upload ok (%d files) → %s", n, remotePath))
 
-			if owner := strings.TrimSpace(pe.RemoteOwner); owner != "" {
-				chownScript := buildRemoteChownScript(owner, remotePath)
-				appendLog(fmt.Sprintf("[depman] chown %s → %s (root 直接执行；非 root 用 sudo -n)", owner, remotePath))
-				res, err := sshCli.Run(ctx, "", chownScript, 2*time.Minute)
-				logBuf.WriteString(res.Output)
-				if !strings.HasSuffix(res.Output, "\n") && res.Output != "" {
-					logBuf.WriteByte('\n')
-				}
-				_ = r.Store.UpdateDeployJob(jobID, "running", logBuf.String(), "", &start, nil)
-				if err != nil {
-					_ = r.fail(jobID, pe.ID, logBuf.String(), fmt.Sprintf(
-						"修改属主失败 (%s@%s → %s): %s（须 root 或免密 sudo）",
-						user, cred.Host, owner, err.Error(),
-					))
-					return
-				}
+			owner := normalizeRemoteOwner(pe.RemoteOwner)
+			chownScript := buildRemoteChownScript(owner, remotePath)
+			appendLog(fmt.Sprintf("[depman] chown %s → %s (root 直接执行；非 root 用 sudo -n)", owner, remotePath))
+			res, err := sshCli.Run(ctx, "", chownScript, 2*time.Minute)
+			logBuf.WriteString(res.Output)
+			if !strings.HasSuffix(res.Output, "\n") && res.Output != "" {
+				logBuf.WriteByte('\n')
+			}
+			_ = r.Store.UpdateDeployJob(jobID, "running", logBuf.String(), "", &start, nil)
+			if err != nil {
+				_ = r.fail(jobID, pe.ID, logBuf.String(), fmt.Sprintf(
+					"修改属主失败 (%s@%s → %s): %s（须 root 或免密 sudo）",
+					user, cred.Host, owner, err.Error(),
+				))
+				return
 			}
 		}
 
@@ -332,13 +331,35 @@ func wrapScriptWithGitdir(remotePath, script string) string {
 	return "export gitdir=" + shellSingleQuote(remotePath) + "\n" + script
 }
 
+// normalizeRemoteOwner expands empty → root:root；单段 → user:user；. 连接符改为 :（供 chown）。
+func normalizeRemoteOwner(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "root:root"
+	}
+	if i := strings.IndexAny(raw, ":."); i >= 0 {
+		user, group := raw[:i], raw[i+1:]
+		// 校验已拒绝空段；此处兜底避免生成非法 chown 参数
+		if user == "" || group == "" {
+			return "root:root"
+		}
+		return user + ":" + group
+	}
+	return raw + ":" + raw
+}
+
 // buildRemotePrepareScript ensures remotePath exists and is writable by sshUser for SFTP.
-// SFTP itself cannot elevate; non-root sessions use sudo -n mkdir + chown to sshUser.
+// Prefer plain mkdir when the SSH user can write; only then fall back to sudo -n.
 func buildRemotePrepareScript(sshUser, remotePath string) string {
 	u := shellSingleQuote(sshUser)
 	p := shellSingleQuote(remotePath)
+	// root: mkdir only.
+	// non-root: try mkdir as self; if dir missing/unwritable, sudo mkdir + chown to self for SFTP.
 	return "if [ \"$(id -u)\" -eq 0 ]; then mkdir -p -- " + p +
-		"; else sudo -n mkdir -p -- " + p + " && sudo -n chown -R -- " + u + " " + p + "; fi"
+		"; else " +
+		"if mkdir -p -- " + p + " 2>/dev/null && [ -w " + p + " ]; then :; " +
+		"else sudo -n mkdir -p -- " + p + " && sudo -n chown -R -- " + u + " " + p + "; fi; " +
+		"fi"
 }
 
 // buildRemoteChownScript changes ownership after SFTP upload.
