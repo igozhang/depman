@@ -166,7 +166,7 @@ type ScopedKey struct {
 type ScopedKeyInput struct {
 	Label         string   `json:"label"`
 	ProjectEnvIDs []string `json:"projectEnvIds"` // 必选：发布任务快照；项目/环境由服务端推导
-	TTLHours      int      `json:"ttlHours"`      // 默认 1，最长 168（7 天）；≤0 按默认
+	TTLHours      int      `json:"ttlHours"`      // 默认 1，最长 4320（半年，按 30 天×6）；≤0 按默认
 }
 
 type DeployJob struct {

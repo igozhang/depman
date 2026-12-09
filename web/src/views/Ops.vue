@@ -11,12 +11,14 @@ const msgOk = ref(null)
 const scoped = ref([])
 const projects = ref([])
 const tasks = ref([])
-/** 与后端 store.NormalizeScopedTTLHours 一致：默认 1h，最长 168h */
+/** 与后端 store.NormalizeScopedTTLHours 一致：默认 1h，最长半年（30 天×6） */
 const SCOPED_TTL_DEFAULT = 1
-const SCOPED_TTL_MAX = 168
+const SCOPED_TTL_DEFAULT_UNIT = 'h'
+const SCOPED_TTL_MAX_HOURS = 6 * 30 * 24 // 4320
+const TTL_UNIT_HOURS = { h: 1, d: 24, w: 24 * 7, m: 24 * 30 }
 
 function emptyIssueForm() {
-  return { label: '', ttlHours: SCOPED_TTL_DEFAULT, projectEnvIds: [] }
+  return { label: '', ttlValue: SCOPED_TTL_DEFAULT, ttlUnit: SCOPED_TTL_DEFAULT_UNIT, projectEnvIds: [] }
 }
 
 const issue = ref(emptyIssueForm())
@@ -27,11 +29,31 @@ const issueErr = ref('')
 const copiedScopedId = ref('')
 let copiedScopedTimer = 0
 
-function normalizeIssueTTL(raw) {
+function ttlUnitMax(unit) {
+  const per = TTL_UNIT_HOURS[unit] || TTL_UNIT_HOURS.h
+  return Math.floor(SCOPED_TTL_MAX_HOURS / per)
+}
+
+function normalizeIssueTTLValue(raw, unit = issue.value.ttlUnit) {
   const n = Number(raw)
+  const max = ttlUnitMax(unit)
   if (!Number.isFinite(n) || n <= 0) return SCOPED_TTL_DEFAULT
-  if (n > SCOPED_TTL_MAX) return SCOPED_TTL_MAX
+  if (n > max) return max
   return Math.floor(n)
+}
+
+function issueTTLHours() {
+  const unit = issue.value.ttlUnit in TTL_UNIT_HOURS ? issue.value.ttlUnit : SCOPED_TTL_DEFAULT_UNIT
+  const value = normalizeIssueTTLValue(issue.value.ttlValue, unit)
+  issue.value.ttlValue = value
+  issue.value.ttlUnit = unit
+  const hours = value * TTL_UNIT_HOURS[unit]
+  if (hours > SCOPED_TTL_MAX_HOURS) return SCOPED_TTL_MAX_HOURS
+  return hours
+}
+
+function onTTLUnitChange() {
+  issue.value.ttlValue = normalizeIssueTTLValue(issue.value.ttlValue, issue.value.ttlUnit)
 }
 
 const expiryText = computed(() => {
@@ -165,8 +187,7 @@ async function createScoped() {
     issueErr.value = '请至少选择一个发布任务'
     return
   }
-  const ttlHours = normalizeIssueTTL(issue.value.ttlHours)
-  issue.value.ttlHours = ttlHours
+  const ttlHours = issueTTLHours()
   issueBusy.value = true
   try {
     const k = await writeApi.createScopedKey({
@@ -175,7 +196,7 @@ async function createScoped() {
       projectEnvIds: [...issue.value.projectEnvIds]
     })
     issuedPlain.value = k?.plainKey || ''
-    // 任务勾选清空；标签与有效小时保留（已手动改过的时长在连签时继续用）
+    // 任务勾选清空；标签与有效时间保留（已手动改过的时长在连签时继续用）
     issue.value.projectEnvIds = []
     await loadScoped()
   } catch (e) {
@@ -288,20 +309,28 @@ onUnmounted(() => {
             <input v-model="issue.label" placeholder="可选，默认「项目管理」" />
           </div>
           <div class="form-row">
-            <label>有效小时</label>
-            <input
-              v-model.number="issue.ttlHours"
-              class="issue-ttl-input"
-              type="number"
-              :min="1"
-              :max="SCOPED_TTL_MAX"
-              :placeholder="String(SCOPED_TTL_DEFAULT)"
-              @change="issue.ttlHours = normalizeIssueTTL(issue.ttlHours)"
-              @blur="issue.ttlHours = normalizeIssueTTL(issue.ttlHours)"
-            />
+            <label>有效时间</label>
+            <div class="issue-ttl-wrap">
+              <input
+                v-model.number="issue.ttlValue"
+                class="issue-ttl-input"
+                type="number"
+                :min="1"
+                :max="ttlUnitMax(issue.ttlUnit)"
+                :placeholder="String(SCOPED_TTL_DEFAULT)"
+                @change="issue.ttlValue = normalizeIssueTTLValue(issue.ttlValue)"
+                @blur="issue.ttlValue = normalizeIssueTTLValue(issue.ttlValue)"
+              />
+              <select v-model="issue.ttlUnit" class="issue-ttl-unit" @change="onTTLUnitChange">
+                <option value="h">小时</option>
+                <option value="d">日</option>
+                <option value="w">周</option>
+                <option value="m">月</option>
+              </select>
+            </div>
           </div>
         </div>
-        <p class="muted form-hint">默认 {{ SCOPED_TTL_DEFAULT }} 小时；可改，最长 {{ SCOPED_TTL_MAX }}（7 天）。</p>
+        <p class="muted form-hint">默认 {{ SCOPED_TTL_DEFAULT }} 小时；可改单位，最长半年（6 个月）。</p>
         <div class="form-row">
           <label>项目 / 任务（可多选）</label>
           <div v-if="!projects.length" class="muted">暂无项目</div>

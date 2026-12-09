@@ -77,7 +77,10 @@ func TestNormalizeScopedTTLHours(t *testing.T) {
 	if NormalizeScopedTTLHours(2) != 2 {
 		t.Fatal("passthrough")
 	}
-	if NormalizeScopedTTLHours(999) != 168 {
-		t.Fatal("max")
+	if NormalizeScopedTTLHours(4320) != 4320 {
+		t.Fatal("max passthrough")
+	}
+	if NormalizeScopedTTLHours(99999) != 4320 {
+		t.Fatal("max clamp")
 	}
 }

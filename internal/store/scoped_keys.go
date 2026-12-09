@@ -63,12 +63,12 @@ func looksLikeScoped(key string) bool {
 
 const (
 	scopedKeyRetain = 30
-	// Scoped key TTL: default 1h, max 7d (unless caller sets ttlHours).
+	// Scoped key TTL: default 1h, max 6 months (30d×6 → hours).
 	scopedKeyDefaultTTLHours = 1
-	scopedKeyMaxTTLHours     = 168
+	scopedKeyMaxTTLHours     = 6 * 30 * 24 // 4320h ≈ 半年
 )
 
-// NormalizeScopedTTLHours clamps ttl; <=0 → default 1h, >max → 168h.
+// NormalizeScopedTTLHours clamps ttl; <=0 → default 1h, >max → 半年（4320h）。
 func NormalizeScopedTTLHours(ttl int) int {
 	if ttl <= 0 {
 		return scopedKeyDefaultTTLHours

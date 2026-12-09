@@ -456,17 +456,27 @@ input:disabled, select:disabled, textarea:disabled {
 .ops-msg.is-ok { color: var(--ok); }
 .ops-msg.is-err { color: var(--danger); }
 .panel-issue .issue-meta {
-  grid-template-columns: minmax(10rem, 1fr) 6.5rem;
+  grid-template-columns: minmax(10rem, 1fr) minmax(10.5rem, 12rem);
   align-items: start;
-  max-width: 26rem;
+  max-width: 30rem;
   margin-bottom: 0.15rem;
 }
 .panel-issue .issue-meta .form-row {
   margin-bottom: 0;
 }
-.panel-issue .issue-ttl-input {
+.panel-issue .issue-ttl-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   width: 100%;
-  max-width: 6.5rem;
+}
+.panel-issue .issue-ttl-input {
+  width: 4.5rem;
+  flex: 0 0 auto;
+}
+.panel-issue .issue-ttl-unit {
+  flex: 1 1 auto;
+  min-width: 4.5rem;
 }
 .panel-issue .form-hint {
   margin: 0.35rem 0 0.85rem;
