@@ -117,7 +117,13 @@ func (s *Service) IssueSession(key string) (token string, expiresAt time.Time, i
 			label:        "超管",
 		}
 		s.sessMu.Unlock()
-		info = model.SessionInfo{Role: model.RoleSuper, Label: "超管"}
+		info = model.SessionInfo{
+			Role:          model.RoleSuper,
+			Label:         "超管",
+			ProjectIDs:    []string{},
+			EnvIDs:        []string{},
+			ProjectEnvIDs: []string{},
+		}
 		return tok, exp, info, true
 	}
 
@@ -146,9 +152,9 @@ func (s *Service) IssueSession(key string) (token string, expiresAt time.Time, i
 			info = model.SessionInfo{
 				Role:          model.RoleManager,
 				Label:         label,
-				ProjectIDs:    pids,
-				EnvIDs:        eids,
-				ProjectEnvIDs: peIDs,
+				ProjectIDs:    append([]string{}, pids...),
+				EnvIDs:        append([]string{}, eids...),
+				ProjectEnvIDs: append([]string{}, peIDs...),
 			}
 			return tok, exp, info, true
 		}
@@ -163,16 +169,20 @@ func (s *Service) SessionCheck(tok string) (expiresInSec int, info model.Session
 		if sec < 0 {
 			sec = 0
 		}
-		info = model.SessionInfo{
-			Role:          sess.role,
-			Label:         sess.label,
-			ProjectIDs:    append([]string{}, sess.projectIDs...),
-			EnvIDs:        append([]string{}, sess.envIDs...),
-			ProjectEnvIDs: append([]string{}, sess.projectEnvIDs...),
-		}
+		info = sessionInfoOf(sess)
 		return sec, info, "", true
 	}
 	return 0, info, reasonFromState(st), false
+}
+
+func sessionInfoOf(sess session) model.SessionInfo {
+	return model.SessionInfo{
+		Role:          sess.role,
+		Label:         sess.label,
+		ProjectIDs:    append([]string{}, sess.projectIDs...),
+		EnvIDs:        append([]string{}, sess.envIDs...),
+		ProjectEnvIDs: append([]string{}, sess.projectEnvIDs...),
+	}
 }
 
 func reasonFromState(st tokenState) string {
@@ -191,14 +201,7 @@ func (s *Service) SessionOf(tok string) (info model.SessionInfo, expiresAt time.
 	if st != tokenOK {
 		return info, time.Time{}, false
 	}
-	info = model.SessionInfo{
-		Role:          sess.role,
-		Label:         sess.label,
-		ProjectIDs:    append([]string{}, sess.projectIDs...),
-		EnvIDs:        append([]string{}, sess.envIDs...),
-		ProjectEnvIDs: append([]string{}, sess.projectEnvIDs...),
-	}
-	return info, sess.igoExpiresAt, true
+	return sessionInfoOf(sess), sess.igoExpiresAt, true
 }
 
 func newSessionToken() (string, error) {

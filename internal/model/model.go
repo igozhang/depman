@@ -189,9 +189,9 @@ type DeployInput struct {
 }
 
 type SessionInfo struct {
-	Role           string   `json:"role"`
-	ProjectIDs     []string `json:"projectIds,omitempty"`
-	EnvIDs         []string `json:"envIds,omitempty"`
-	ProjectEnvIDs  []string `json:"projectEnvIds,omitempty"`
-	Label          string   `json:"label,omitempty"`
+	Role          string   `json:"role"`
+	ProjectIDs    []string `json:"projectIds"`              // 始终下发，避免前端缓存缺字段
+	EnvIDs        []string `json:"envIds"`                  // 始终下发
+	ProjectEnvIDs []string `json:"projectEnvIds"`           // 任务快照；始终下发（可为空数组）
+	Label         string   `json:"label,omitempty"`
 }

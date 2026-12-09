@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { readApi, writeApi } from '../api'
-import { canWrite, canEditProjectEnv, isSuper } from '../stores/opsAuth'
+import { canWrite, canEditProjectEnv, isSuper, refreshSession } from '../stores/opsAuth'
 import { copyText } from '../utils/clipboard'
 
 const route = useRoute()
@@ -114,6 +114,8 @@ function statusLabel(status) {
 async function load() {
   err.value = ''
   try {
+    // 先同步会话快照，再拉任务，避免本地缺 projectEnvIds 时有权却无「编辑」
+    if (canWrite.value) await refreshSession()
     const data = await readApi.project(id.value)
     project.value = data?.project || null
     bindings.value = Array.isArray(data?.envs) ? data.envs : []
@@ -502,6 +504,10 @@ function pollJob(jobId) {
 
 onMounted(load)
 watch(id, load)
+// 登录/退出后重新拉列表，使任务过滤与「编辑」按钮和当前会话一致
+watch(canWrite, () => {
+  load()
+})
 onUnmounted(() => {
   window.clearInterval(pollTimer)
   window.clearTimeout(copiedLogTimer)

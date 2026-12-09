@@ -23,13 +23,18 @@ export const canWrite = computed(() => {
 
 export const isSuper = computed(() => canWrite.value && state.session?.role === 'super')
 
-/** 超管可编辑任意任务；项目管理仅可编辑签发时勾选的任务快照（无 projectEnvIds 则无编辑权） */
+/**
+ * 超管可编辑任意任务；项目管理仅可编辑签发快照内的任务。
+ * 与后端 CanAccessProjectEnv 一致：无 projectEnvIds 或未命中则不可编（勿对空快照放行）。
+ */
 export function canEditProjectEnv(peId) {
   if (!canWrite.value) return false
   if (isSuper.value) return true
   if (state.session?.role !== 'manager') return false
   const ids = state.session?.projectEnvIds
-  return Array.isArray(ids) && ids.includes(peId)
+  if (!Array.isArray(ids) || ids.length === 0) return false
+  const id = String(peId || '')
+  return ids.some((x) => String(x) === id)
 }
 
 export function remainingSec() {
@@ -80,6 +85,16 @@ function clearAuth() {
   stopWatch()
 }
 
+function normalizeSession(session) {
+  if (!session || typeof session !== 'object') return null
+  return {
+    ...session,
+    projectIds: Array.isArray(session.projectIds) ? session.projectIds.map(String) : [],
+    envIds: Array.isArray(session.envIds) ? session.envIds.map(String) : [],
+    projectEnvIds: Array.isArray(session.projectEnvIds) ? session.projectEnvIds.map(String) : []
+  }
+}
+
 function setAuth(token, expiresAt, session) {
   const tok = String(token || '').trim()
   const exp = Number(expiresAt) || 0
@@ -91,7 +106,7 @@ function setAuth(token, expiresAt, session) {
   authEpoch += 1
   state.token = tok
   state.expiresAt = exp
-  state.session = session || null
+  state.session = normalizeSession(session)
   state.now = now
   setWriteToken(tok)
   persist()
@@ -125,12 +140,18 @@ async function checkSession() {
     }
     state.expiresAt = Math.floor(Date.now() / 1000) + sec
     state.now = Math.floor(Date.now() / 1000)
-    if (data?.session) state.session = data.session
+    if (data?.session) state.session = normalizeSession(data.session)
     persist()
   } catch (e) {
     if (epoch !== authEpoch || state.token !== tok) return
     if (e?.code === 401) logout()
   }
+}
+
+/** 拉取服务端会话（含 projectEnvIds 快照）；页面加载前可调用，避免本地缓存缺字段导致无编辑按钮 */
+export async function refreshSession() {
+  if (!state.token) return
+  await checkSession()
 }
 
 function tickExpiry() {
@@ -190,5 +211,5 @@ onWriteAuthLost(() => {
 restore()
 
 export function useOpsAuth() {
-  return { state, canWrite, isSuper, canEditProjectEnv, remainingSec, fmtBeijing, login, logout }
+  return { state, canWrite, isSuper, canEditProjectEnv, remainingSec, fmtBeijing, login, logout, refreshSession }
 }
