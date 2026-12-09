@@ -167,7 +167,7 @@ func (r *Runner) run(jobID string) {
 
 		if syncMode == model.SyncModeUpload {
 			// SFTP 不能 sudo：先 mkdir，并把目录临时归属给当前 SSH 用户，上传后再 chown 到目标属主。
-			appendLog(fmt.Sprintf("[depman] prepare remote dir %s (root/sudo mkdir；非 root 时临时 chown → %s)", remotePath, user))
+			appendLog(fmt.Sprintf("[depman] prepare remote dir %s", remotePath))
 			prepRes, err := sshCli.Run(ctx, "", buildRemotePrepareScript(user, remotePath), 2*time.Minute)
 			logBuf.WriteString(prepRes.Output)
 			if !strings.HasSuffix(prepRes.Output, "\n") && prepRes.Output != "" {
@@ -196,7 +196,7 @@ func (r *Runner) run(jobID string) {
 
 			owner := normalizeRemoteOwner(pe.RemoteOwner)
 			chownScript := buildRemoteChownScript(owner, remotePath)
-			appendLog(fmt.Sprintf("[depman] chown %s → %s (root 直接执行；非 root 用 sudo -n)", owner, remotePath))
+			appendLog(fmt.Sprintf("[depman] chown %s → %s", owner, remotePath))
 			res, err := sshCli.Run(ctx, "", chownScript, 2*time.Minute)
 			logBuf.WriteString(res.Output)
 			if !strings.HasSuffix(res.Output, "\n") && res.Output != "" {
