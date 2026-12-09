@@ -214,12 +214,11 @@ async function removeScoped(id) {
 
 function scopeSummary(k) {
   const n = Array.isArray(k?.projectEnvIds) ? k.projectEnvIds.length : 0
-  if (n > 0) return `${n} 个任务`
+  if (n > 0) return `${n} 个任务（签发快照）`
   const np = Array.isArray(k?.projectIds) ? k.projectIds.length : 0
   const ne = Array.isArray(k?.envIds) ? k.envIds.length : 0
-  if (np && ne) return `旧范围 · ${np} 项目 / ${ne} 环境`
-  if (np) return `旧范围 · ${np} 项目`
-  if (ne) return `旧范围 · ${ne} 环境`
+  // 无任务快照的旧 key：任务级操作已失效，需重新签发
+  if (np || ne) return `旧范围（需重签）· ${np} 项目 / ${ne} 环境`
   return '—'
 }
 
@@ -278,7 +277,9 @@ onUnmounted(() => {
         <div class="toolbar">
           <div>
             <h2 style="margin:0;font-size:1.05rem">签发项目管理 key</h2>
-            <p class="muted" style="margin:0.25rem 0 0">按项目勾选发布任务；选中项目默认全选其下任务，可再取消部分。</p>
+            <p class="muted" style="margin:0.25rem 0 0">
+              勾选项目会自动勾选其下子任务，也可再手动增减子任务。权限以签发时勾选的任务为准，有效期内不因后续增删任务自动变更。
+            </p>
           </div>
         </div>
         <div class="form-grid form-grid-controls issue-meta">
@@ -330,7 +331,7 @@ onUnmounted(() => {
               <p v-else class="muted form-hint scope-empty">该项目暂无发布任务</p>
             </div>
           </div>
-          <p class="muted form-hint">已选 {{ issue.projectEnvIds.length }} 个任务</p>
+          <p class="muted form-hint">已选 {{ issue.projectEnvIds.length }} 个任务（签发后新增任务不会自动纳入）</p>
         </div>
         <p v-if="issueErr" class="ops-msg is-err">{{ issueErr }}</p>
         <div class="actions" style="margin-top:0.5rem">

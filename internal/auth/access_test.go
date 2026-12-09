@@ -25,18 +25,52 @@ func TestCanAccessProjectEnv(t *testing.T) {
 		t.Fatal("other task must deny even same project/env")
 	}
 
+	// 无任务快照：一律拒绝（不再按 project+env 自动扩权）
 	mgrLegacy := model.SessionInfo{
 		Role:       model.RoleManager,
 		ProjectIDs: []string{"p1"},
 		EnvIDs:     []string{"e1"},
 	}
-	if !CanAccessProjectEnv(mgrLegacy, "any", "p1", "e1") {
-		t.Fatal("legacy project+env")
+	if CanAccessProjectEnv(mgrLegacy, "any", "p1", "e1") {
+		t.Fatal("legacy without projectEnvIds must deny")
 	}
-	if CanAccessProjectEnv(mgrLegacy, "any", "p2", "e1") {
-		t.Fatal("legacy wrong project")
+}
+
+func TestCanAccessProject(t *testing.T) {
+	super := model.SessionInfo{Role: model.RoleSuper}
+	if !CanAccessProject(super, "p1") {
+		t.Fatal("super")
 	}
-	if CanAccessProjectEnv(mgrLegacy, "any", "p1", "e2") {
-		t.Fatal("legacy wrong env")
+	mgr := model.SessionInfo{Role: model.RoleManager, ProjectIDs: []string{"p1"}}
+	if !CanAccessProject(mgr, "p1") {
+		t.Fatal("allowed project")
+	}
+	if CanAccessProject(mgr, "p2") {
+		t.Fatal("other project")
+	}
+	empty := model.SessionInfo{Role: model.RoleManager}
+	if CanAccessProject(empty, "p1") {
+		t.Fatal("empty projectIds must deny")
+	}
+}
+
+func TestCanAccessEnv(t *testing.T) {
+	super := model.SessionInfo{Role: model.RoleSuper}
+	if !CanAccessEnv(super, "e1") {
+		t.Fatal("super")
+	}
+	mgr := model.SessionInfo{Role: model.RoleManager, EnvIDs: []string{"e1"}}
+	if !CanAccessEnv(mgr, "e1") {
+		t.Fatal("allowed env")
+	}
+	if CanAccessEnv(mgr, "e2") {
+		t.Fatal("other env")
+	}
+	if !CanAccessEnv(mgr, "") {
+		t.Fatal("shared cred env")
+	}
+	empty := model.SessionInfo{Role: model.RoleManager}
+	if CanAccessEnv(empty, "e1") {
+		t.Fatal("empty envIds must deny")
 	}
 }

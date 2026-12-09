@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { readApi, writeApi } from '../api'
-import { canWrite, isSuper } from '../stores/opsAuth'
+import { canWrite, canEditProjectEnv, isSuper } from '../stores/opsAuth'
 import { copyText } from '../utils/clipboard'
 
 const route = useRoute()
@@ -209,6 +209,7 @@ function peSshIds(pe) {
 
 function openBind(pe) {
   if (pe) {
+    if (!canEditProjectEnv(pe.id)) return
     editingPeId.value = pe.id
     bindForm.value = {
       name: pe.name || '',
@@ -224,6 +225,7 @@ function openBind(pe) {
       workDir: pe.workDir || ''
     }
   } else {
+    if (!isSuper.value) return
     editingPeId.value = ''
     bindForm.value = {
       ...emptyBindForm(),
@@ -285,6 +287,15 @@ function taskSummary(pe) {
 
 async function saveBind() {
   err.value = ''
+  if (editingPeId.value) {
+    if (!canEditProjectEnv(editingPeId.value)) {
+      err.value = '无权编辑该发布任务'
+      return
+    }
+  } else if (!isSuper.value) {
+    err.value = '项目管理不可添加发布任务'
+    return
+  }
   if (!String(bindForm.value.name || '').trim()) {
     err.value = '请填写任务名称'
     return
@@ -535,7 +546,7 @@ onUnmounted(() => {
         <div class="capsule-foot capsule-actions">
           <div class="capsule-btns">
             <button type="button" class="btn btn-sm btn-primary" :disabled="busy" @click="deploy(pe)">发布</button>
-            <button v-if="isSuper" type="button" class="btn btn-sm" :disabled="busy" @click="openBind(pe)">编辑</button>
+            <button v-if="canEditProjectEnv(pe.id)" type="button" class="btn btn-sm" :disabled="busy" @click="openBind(pe)">编辑</button>
             <button
               type="button"
               class="btn btn-sm"
@@ -706,7 +717,6 @@ onUnmounted(() => {
           </div>
           <div class="form-row">
             <label>Git 认证</label>
-    l>
             <select v-model="bindForm.gitCredId">
               <option value="">选择认证凭据</option>
               <option v-for="c in bindGitCreds" :key="c.id" :value="c.id">

@@ -303,8 +303,30 @@ func (h *Handler) UpsertProjectEnv(c *gin.Context) {
 		return
 	}
 	if !auth.IsSuper(info) {
-		respond.Forbidden(c, "添加/编辑发布任务需超管")
-		return
+		if info.Role != model.RoleManager {
+			respond.Forbidden(c, "需要登录后操作")
+			return
+		}
+		// 项目管理：仅可编辑已授权任务，不可新建
+		if strings.TrimSpace(in.ID) == "" {
+			respond.Forbidden(c, "项目管理不可添加发布任务")
+			return
+		}
+		existing, err := h.Store.GetProjectEnv(in.ID)
+		if err == store.ErrNotFound {
+			respond.NotFound(c, "发布任务不存在")
+			return
+		}
+		if err != nil {
+			respond.Internal(c, err.Error())
+			return
+		}
+		if !auth.CanAccessProjectEnv(info, existing.ID, existing.ProjectID, existing.EnvID) {
+			respond.Forbidden(c, "无权编辑该发布任务")
+			return
+		}
+		// 防止挪到未授权项目
+		in.ProjectID = existing.ProjectID
 	}
 	if !auth.CanAccessEnv(info, in.EnvID) {
 		respond.Forbidden(c, "无权操作该环境")

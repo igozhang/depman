@@ -39,36 +39,34 @@ func (h *Handler) ListCapsules(c *gin.Context) {
 			if !auth.CanAccessProject(info, it.ID) {
 				continue
 			}
-			// 任务级 key：胶囊统计只反映可见任务，避免展示无权任务的发布状态
-			if len(info.ProjectEnvIDs) > 0 {
-				pes, _ := h.Store.ListProjectEnvs(it.ID)
-				n := 0
-				var lastStatus, lastEnv string
-				var lastAt *time.Time
-				for _, pe := range pes {
-					if !auth.CanAccessProjectEnv(info, pe.ID, pe.ProjectID, pe.EnvID) {
-						continue
-					}
-					n++
-					if pe.LastDeployAt != nil && (lastAt == nil || pe.LastDeployAt.After(*lastAt)) {
-						t := *pe.LastDeployAt
-						lastAt = &t
-						lastStatus = pe.LastStatus
-						if env, err := h.Store.GetEnvironment(pe.EnvID); err == nil {
-							lastEnv = env.Name
-						} else {
-							lastEnv = ""
-						}
-					}
-				}
-				if n == 0 {
+			// 胶囊统计只反映签发快照内可见任务；无可见任务则不展示该项目
+			pes, _ := h.Store.ListProjectEnvs(it.ID)
+			n := 0
+			var lastStatus, lastEnv string
+			var lastAt *time.Time
+			for _, pe := range pes {
+				if !auth.CanAccessProjectEnv(info, pe.ID, pe.ProjectID, pe.EnvID) {
 					continue
 				}
-				it.EnvCount = n
-				it.LastStatus = lastStatus
-				it.LastDeployAt = lastAt
-				it.LastEnvName = lastEnv
+				n++
+				if pe.LastDeployAt != nil && (lastAt == nil || pe.LastDeployAt.After(*lastAt)) {
+					t := *pe.LastDeployAt
+					lastAt = &t
+					lastStatus = pe.LastStatus
+					if env, err := h.Store.GetEnvironment(pe.EnvID); err == nil {
+						lastEnv = env.Name
+					} else {
+						lastEnv = ""
+					}
+				}
 			}
+			if n == 0 {
+				continue
+			}
+			it.EnvCount = n
+			it.LastStatus = lastStatus
+			it.LastDeployAt = lastAt
+			it.LastEnvName = lastEnv
 			filtered = append(filtered, it)
 		}
 		items = filtered

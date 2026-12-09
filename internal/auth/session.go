@@ -238,19 +238,13 @@ func (s *Service) RevokeSessionsForKey(igoKey string) {
 }
 
 // CanAccessProject returns whether the session may see/operate the project.
+// Manager 仅限签发时快照中的 projectIds；空列表无权限（不表示「全部项目」）。
 func CanAccessProject(info model.SessionInfo, projectID string) bool {
 	if info.Role == model.RoleSuper {
 		return true
 	}
 	if info.Role != model.RoleManager {
 		return false
-	}
-	// 任务级 key 必须带推导出的 projectIds；空列表视为无权限（勿当成「全部项目」）
-	if len(info.ProjectEnvIDs) > 0 && len(info.ProjectIDs) == 0 {
-		return false
-	}
-	if len(info.ProjectIDs) == 0 {
-		return true // 旧 key：仅环境范围时，项目不限
 	}
 	for _, id := range info.ProjectIDs {
 		if id == projectID {
@@ -260,6 +254,9 @@ func CanAccessProject(info model.SessionInfo, projectID string) bool {
 	return false
 }
 
+// CanAccessEnv returns whether the session may use the environment.
+// Manager 仅限签发时快照中的 envIds；空列表无权限（不表示「全部环境」）。
+// Shared credentials（envID 为空）仍对任意 manager 可用。
 func CanAccessEnv(info model.SessionInfo, envID string) bool {
 	if info.Role == model.RoleSuper {
 		return true
@@ -267,15 +264,8 @@ func CanAccessEnv(info model.SessionInfo, envID string) bool {
 	if info.Role != model.RoleManager {
 		return false
 	}
-	// Shared credentials (empty env) are usable by any manager.
 	if envID == "" {
 		return true
-	}
-	if len(info.ProjectEnvIDs) > 0 && len(info.EnvIDs) == 0 {
-		return false
-	}
-	if len(info.EnvIDs) == 0 {
-		return true // 旧 key：仅项目范围时，环境不限
 	}
 	for _, id := range info.EnvIDs {
 		if id == envID {
@@ -285,24 +275,23 @@ func CanAccessEnv(info model.SessionInfo, envID string) bool {
 	return false
 }
 
-// CanAccessProjectEnv checks publish-task scope.
-// When ProjectEnvIDs is set, only those tasks are allowed; otherwise fall back to project+env.
-func CanAccessProjectEnv(info model.SessionInfo, peID, projectID, envID string) bool {
+// CanAccessProjectEnv checks publish-task scope against the issued snapshot.
+// Manager 仅限签发时勾选的 projectEnvIds；无列表或未命中则拒绝。
+// 不按 project+env 回退，避免签发后新增任务被自动纳入。
+// projectID/envID 保留入参以兼容调用方，鉴权不再使用。
+func CanAccessProjectEnv(info model.SessionInfo, peID, _, _ string) bool {
 	if info.Role == model.RoleSuper {
 		return true
 	}
 	if info.Role != model.RoleManager {
 		return false
 	}
-	if len(info.ProjectEnvIDs) > 0 {
-		for _, id := range info.ProjectEnvIDs {
-			if id == peID {
-				return true
-			}
+	for _, id := range info.ProjectEnvIDs {
+		if id == peID {
+			return true
 		}
-		return false
 	}
-	return CanAccessProject(info, projectID) && CanAccessEnv(info, envID)
+	return false
 }
 
 func IsSuper(info model.SessionInfo) bool {

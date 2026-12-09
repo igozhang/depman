@@ -23,6 +23,15 @@ export const canWrite = computed(() => {
 
 export const isSuper = computed(() => canWrite.value && state.session?.role === 'super')
 
+/** 超管可编辑任意任务；项目管理仅可编辑签发时勾选的任务快照（无 projectEnvIds 则无编辑权） */
+export function canEditProjectEnv(peId) {
+  if (!canWrite.value) return false
+  if (isSuper.value) return true
+  if (state.session?.role !== 'manager') return false
+  const ids = state.session?.projectEnvIds
+  return Array.isArray(ids) && ids.includes(peId)
+}
+
 export function remainingSec() {
   if (!state.expiresAt) return 0
   return Math.max(0, state.expiresAt - state.now)
@@ -181,5 +190,5 @@ onWriteAuthLost(() => {
 restore()
 
 export function useOpsAuth() {
-  return { state, canWrite, isSuper, remainingSec, fmtBeijing, login, logout }
+  return { state, canWrite, isSuper, canEditProjectEnv, remainingSec, fmtBeijing, login, logout }
 }
