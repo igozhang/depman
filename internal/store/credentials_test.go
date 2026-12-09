@@ -177,6 +177,64 @@ func TestSharedSSHHostOptional(t *testing.T) {
 	}
 }
 
+func TestResolveCredNameFromHost(t *testing.T) {
+	n, err := resolveCredName("custom", "ignored")
+	if err != nil || n != "custom" {
+		t.Fatalf("explicit name: %q err=%v", n, err)
+	}
+	// 不足 15：整段主机
+	n, err = resolveCredName("", "172.27.244.238")
+	if err != nil || n != "172.27.244.238" {
+		t.Fatalf("short host: %q err=%v", n, err)
+	}
+	// 超过 15：截断
+	n, err = resolveCredName("", "12345678901234567890")
+	if err != nil || n != "123456789012345" || len([]rune(n)) != 15 {
+		t.Fatalf("long host: %q err=%v", n, err)
+	}
+	_, err = resolveCredName("", "  ")
+	if err == nil {
+		t.Fatal("empty host must fail")
+	}
+}
+
+func TestCreateCredentialEmptyNameUsesHost(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(filepath.Join(dir, "t.db"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	env, err := st.CreateEnvironment(model.EnvironmentInput{Name: "e", Kind: "dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := st.CreateCredential(model.CredentialInput{
+		EnvID: env.ID, Name: "", Type: "ssh", Host: "172.27.244.238", Port: 5008, Username: "u", Secret: "k",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Name != "172.27.244.238" {
+		t.Fatalf("name=%q", c.Name)
+	}
+	long, err := st.CreateCredential(model.CredentialInput{
+		EnvID: env.ID, Name: "", Type: "ssh", Host: "1234567890123459999", Port: 22, Username: "u", Secret: "k",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if long.Name != "123456789012345" {
+		t.Fatalf("truncated name=%q", long.Name)
+	}
+	_, err = st.CreateCredential(model.CredentialInput{
+		Name: "", Type: "ssh", Username: "u", Secret: "k",
+	})
+	if err == nil {
+		t.Fatal("shared ssh without name must fail")
+	}
+}
+
 func TestListCredentialsSharedFilter(t *testing.T) {
 	dir := t.TempDir()
 	st, err := Open(filepath.Join(dir, "t.db"), dir)

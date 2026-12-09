@@ -134,15 +134,28 @@ func (s *Store) validateAuthCred(selfID, authID, typ, envID string) error {
 	return nil
 }
 
+// resolveCredName：名称为空时取主机/地址前 15 个字符（不足则用全文）；名称与主机皆空则失败。
+func resolveCredName(name, host string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name != "" {
+		return name, nil
+	}
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return "", fmtError("名称为空时须填写主机/地址以自动生成名称")
+	}
+	r := []rune(host)
+	if len(r) > 15 {
+		return string(r[:15]), nil
+	}
+	return host, nil
+}
+
 func (s *Store) CreateCredential(in model.CredentialInput) (model.Credential, error) {
-	name := strings.TrimSpace(in.Name)
 	typ := strings.ToLower(strings.TrimSpace(in.Type))
 	envID := strings.TrimSpace(in.EnvID)
 	authID := strings.TrimSpace(in.AuthCredID)
 	host := strings.TrimSpace(in.Host)
-	if name == "" {
-		return model.Credential{}, fmtError("名称不能为空")
-	}
 	switch typ {
 	case "git", "harbor", "ssh", "api":
 	default:
@@ -151,6 +164,10 @@ func (s *Store) CreateCredential(in model.CredentialInput) (model.Credential, er
 	// 公共 SSH 仅作认证池，主机可空；其它类型仍须主机。
 	if host == "" && !(typ == "ssh" && envID == "") {
 		return model.Credential{}, fmtError("主机/地址不能为空")
+	}
+	name, err := resolveCredName(in.Name, host)
+	if err != nil {
+		return model.Credential{}, err
 	}
 	port := in.Port
 	if port < 0 {
@@ -200,9 +217,6 @@ func (s *Store) UpdateCredential(id string, in model.CredentialInput) (model.Cre
 	if err != nil {
 		return cur, err
 	}
-	if n := strings.TrimSpace(in.Name); n != "" {
-		cur.Name = n
-	}
 	newType := cur.Type
 	if t := strings.ToLower(strings.TrimSpace(in.Type)); t != "" {
 		switch t {
@@ -226,6 +240,16 @@ func (s *Store) UpdateCredential(id string, in model.CredentialInput) (model.Cre
 	cur.Host = strings.TrimSpace(in.Host)
 	if cur.Host == "" && !(cur.Type == "ssh" && cur.EnvID == "") {
 		return cur, fmtError("主机/地址不能为空")
+	}
+	// 名称非空：用新名称；为空且有主机：按主机前 15 字生成；为空且无主机：保留原名（公共认证池）
+	if n := strings.TrimSpace(in.Name); n != "" {
+		cur.Name = n
+	} else if cur.Host != "" {
+		auto, err := resolveCredName("", cur.Host)
+		if err != nil {
+			return cur, err
+		}
+		cur.Name = auto
 	}
 	cur.Port = in.Port
 	if cur.Port < 0 {

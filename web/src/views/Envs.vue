@@ -388,6 +388,11 @@ async function saveCred() {
     if (credScope.value === 'shared' && body.type === 'ssh') {
       body.host = ''
       if (!body.port) body.port = 22
+      // 公共 SSH 无主机，无法用地址生成名称
+      if (!String(body.name || '').trim()) {
+        err.value = '公共 SSH 认证无主机，请填写名称'
+        return
+      }
     }
     if (body.authCredId) {
       body.username = ''
@@ -776,7 +781,14 @@ onMounted(load)
         <div class="form-grid">
           <div class="form-row">
             <label>名称</label>
-            <input v-model="credForm.name" />
+            <input
+              v-model="credForm.name"
+              :placeholder="
+                sharedSshAuthOnly
+                  ? '必填（认证池无主机）'
+                  : '可空；空则取主机/地址前 15 字'
+              "
+            />
           </div>
           <div class="form-row">
             <label>类型</label>
