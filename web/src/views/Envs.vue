@@ -261,7 +261,7 @@ function openEditCred(c) {
   })
 }
 
-/** 复制为新建：预填字段，改名称/主机后保存即可 */
+/** 复制为新建：预填字段；名称置空（有主机时可空保存，自动用地址前 15 字） */
 function openCopyCred(c) {
   editingCredId.value = ''
   credFromCopy.value = true
@@ -270,7 +270,7 @@ function openCopyCred(c) {
   const authId = validPublicAuthId(c)
   credForm.value = {
     envId: c.envId || '',
-    name: c.name || '',
+    name: '',
     type: c.type || 'ssh',
     host: c.host || '',
     port: c.port ?? defaultPortForType(c.type || 'ssh'),
@@ -767,8 +767,13 @@ onMounted(load)
           <button type="button" class="btn btn-sm" @click="showCred = false">关闭</button>
         </div>
         <p class="drawer-tip muted">
-          <template v-if="credScope === 'shared'">公共凭据存账号；SSH 可不填主机，供环境凭据引用。</template>
-          <template v-else-if="credFromCopy">复制预填：改名称/主机后保存（密钥不复制；已引用公共认证则无需再填）。</template>
+          <template v-if="credFromCopy && sharedSshAuthOnly">
+            复制预填：名称已置空；公共 SSH 无主机，请填写名称后保存（密钥不复制）。
+          </template>
+          <template v-else-if="credFromCopy">
+            复制预填：名称已置空；请改主机后保存（空名称按主机前 15 字生成；密钥不复制；已引用公共认证则无需再填）。
+          </template>
+          <template v-else-if="credScope === 'shared'">公共凭据存账号；SSH 可不填主机，供环境凭据引用。</template>
           <template v-else>环境凭据填主机/目标；认证仅可引用公共凭据。</template>
         </p>
         <div v-if="credScope === 'env'" class="form-row">
