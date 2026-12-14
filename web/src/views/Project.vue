@@ -18,6 +18,8 @@ const jobLog = ref(null)
 const bindForm = ref(emptyBindForm())
 const showBind = ref(false)
 const editingPeId = ref('')
+/** 由「复制」打开的新建抽屉 */
+const bindFromCopy = ref(false)
 const showProjectEdit = ref(false)
 const projectForm = ref({ name: '', description: '' })
 const showHistory = ref(false)
@@ -138,6 +140,41 @@ function taskTitle(pe) {
   return pe?.name || envName(pe?.envId) || '发布任务'
 }
 
+/** 同一基名最多 20 个副本：副本、副本01 … 副本19 */
+const COPY_NAME_MAX = 20
+const COPY_SUFFIX_RE = / 副本(\d{2})?$/
+
+/** 去掉末尾「 副本」/「 副本NN」，得到复制基名 */
+function copyTaskBaseName(name) {
+  let s = String(name || '').trim()
+  if (!s) return ''
+  while (COPY_SUFFIX_RE.test(s)) {
+    s = s.replace(COPY_SUFFIX_RE, '').trim()
+  }
+  return s
+}
+
+/**
+ * 在项目已有任务名中取下一个可用副本名。
+ * 顺序：基名 副本 → 基名 副本01 → … → 基名 副本19；占满则返回 ''。
+ */
+function nextCopyTaskName(base, existingNames) {
+  const root = String(base || '').trim()
+  if (!root) return ''
+  const taken = new Set(
+    (Array.isArray(existingNames) ? existingNames : []).map((n) => String(n || '').trim()).filter(Boolean)
+  )
+  const suffixes = ['副本']
+  for (let i = 1; i < COPY_NAME_MAX; i++) {
+    suffixes.push(`副本${String(i).padStart(2, '0')}`)
+  }
+  for (const suf of suffixes) {
+    const candidate = `${root} ${suf}`
+    if (!taken.has(candidate)) return candidate
+  }
+  return ''
+}
+
 function padDeployCount(n) {
   return String(Math.max(0, Number(n) || 0)).padStart(4, '0')
 }
@@ -213,6 +250,7 @@ function openBind(pe) {
   if (pe) {
     if (!canEditProjectEnv(pe.id)) return
     editingPeId.value = pe.id
+    bindFromCopy.value = false
     bindForm.value = {
       name: pe.name || '',
       envId: pe.envId,
@@ -229,10 +267,49 @@ function openBind(pe) {
   } else {
     if (!isSuper.value) return
     editingPeId.value = ''
+    bindFromCopy.value = false
     bindForm.value = {
       ...emptyBindForm(),
       script: 'echo deploy && hostname'
     }
+  }
+  showBind.value = true
+}
+
+/** 复制为新建：仅超管；名称按 副本 / 副本01… 递增，同基名最多 20 个 */
+function openCopyBind(pe) {
+  if (!pe || !isSuper.value) return
+  err.value = ''
+  const raw = String(pe.name || '').trim() || taskTitle(pe)
+  const base = copyTaskBaseName(raw) || raw
+  const nextName = nextCopyTaskName(
+    base,
+    bindings.value.map((b) => b.name)
+  )
+  if (!nextName) {
+    err.value = `「${base}」的副本已达上限（${COPY_NAME_MAX} 个：副本、副本01…副本19），请先改名或删除多余副本`
+    return
+  }
+  editingPeId.value = ''
+  bindFromCopy.value = true
+  const envId = pe.envId
+  const sshCredIds = peSshIds(pe).filter((cid) =>
+    sshCreds.value.some((c) => c.id === cid && c.host && (c.envId === envId || !c.envId))
+  )
+  const gitCredId = pe.gitCredId || ''
+  const gitOk = !gitCredId || gitCreds.value.some((c) => c.id === gitCredId && (!c.envId || c.envId === envId))
+  bindForm.value = {
+    name: nextName,
+    envId,
+    sshCredIds,
+    gitCredId: gitOk ? gitCredId : '',
+    gitUrl: pe.gitUrl || '',
+    gitRef: pe.gitRef || 'master',
+    syncMode: pe.syncMode || 'none',
+    remotePath: pe.remotePath || '',
+    remoteOwner: pe.remoteOwner || '',
+    script: pe.script || '',
+    workDir: pe.workDir || ''
   }
   showBind.value = true
 }
@@ -360,6 +437,7 @@ async function saveBind() {
     await writeApi.upsertProjectEnv(body)
     showBind.value = false
     editingPeId.value = ''
+    bindFromCopy.value = false
     await load()
   } catch (e) {
     err.value = e?.message || '保存失败'
@@ -540,6 +618,14 @@ onUnmounted(() => {
     <div v-if="!bindings.length" class="empty">尚未添加发布任务</div>
     <div v-else class="capsule-grid capsule-grid-bind">
       <article v-for="pe in bindings" :key="pe.id" class="project-capsule project-capsule-bind">
+        <button
+          v-if="isSuper"
+          type="button"
+          class="capsule-copy"
+          :disabled="busy"
+          title="复制为新任务"
+          @click="openCopyBind(pe)"
+        >复制</button>
         <h2 class="capsule-title">{{ taskTitle(pe) }}</h2>
         <div class="capsule-body">
           <div class="capsule-meta">
@@ -669,9 +755,14 @@ onUnmounted(() => {
           @mousedown="onBindResizeStart"
         />
         <div class="drawer-head">
-          <h2 style="margin:0;font-size:1.1rem">{{ editingPeId ? '编辑发布任务' : '添加发布任务' }}</h2>
+          <h2 style="margin:0;font-size:1.1rem">
+            {{ editingPeId ? '编辑发布任务' : bindFromCopy ? '复制发布任务' : '添加发布任务' }}
+          </h2>
           <button type="button" class="btn btn-sm" @click="showBind = false">关闭</button>
         </div>
+        <p v-if="bindFromCopy" class="muted form-hint" style="margin:0 0 0.75rem">
+          已预填来源配置；请确认名称后保存为新任务。
+        </p>
         <div class="form-row">
           <label>名称</label>
           <input v-model="bindForm.name" placeholder="如：API 发布 / Web 回滚" />

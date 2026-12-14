@@ -307,7 +307,7 @@ func (h *Handler) UpsertProjectEnv(c *gin.Context) {
 			respond.Forbidden(c, "需要登录后操作")
 			return
 		}
-		// 项目管理：仅可编辑已授权任务，不可新建
+		// 项目管理：仅可编辑已授权任务，不可新建（含复制）
 		if strings.TrimSpace(in.ID) == "" {
 			respond.Forbidden(c, "项目管理不可添加发布任务")
 			return

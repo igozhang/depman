@@ -590,6 +590,7 @@ input:disabled, select:disabled, textarea:disabled {
   align-items: stretch;
 }
 .project-capsule-bind {
+  position: relative;
   cursor: default;
   height: 100%;
   min-height: 10.5rem;
@@ -597,6 +598,42 @@ input:disabled, select:disabled, textarea:disabled {
 }
 .project-capsule-bind .capsule-title {
   flex-shrink: 0;
+}
+.project-capsule-bind:has(.capsule-copy) .capsule-title {
+  padding-right: 3.25rem;
+}
+.project-capsule-bind .capsule-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: none;
+  margin: 0;
+  min-width: 3.25em;
+  justify-content: center;
+  align-items: center;
+  padding: 2px 6px;
+  font-size: 11px;
+  line-height: 1.2;
+  font-family: var(--font);
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  z-index: 1;
+}
+.project-capsule-bind:hover .capsule-copy,
+.project-capsule-bind:focus-within .capsule-copy {
+  display: inline-flex;
+}
+.project-capsule-bind .capsule-copy:hover {
+  color: var(--text);
+  border-color: var(--line);
+  background: transparent;
+}
+.project-capsule-bind .capsule-copy:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .project-capsule-bind .capsule-body {
   flex: 1 1 auto;
